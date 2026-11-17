@@ -33,12 +33,12 @@ After context compaction, it gets worse: the summary captures *what* was done bu
 
 1. Claude Code writes every conversation to `~/.claude/projects/` as transcript files, and deletes them after 30 days by default.
 2. souvenir copies them into its own database as they are written: every line, compressed, for every project (at server start and after each interaction; no embedding server needed). Reading, listing and searching sessions use this archive, so a session stays complete after Claude Code deletes its file.
-3. A background hook then splits what is new into chunks (what the user wrote with the whole reply that follows; a long exchange in several overlapping parts, never cut) and turns each chunk into a vector with an **embedding model**. Vectors are stored in the same SQLite database with [sqlite-vec](https://github.com/asg017/sqlite-vec). A chunk does not store its text a second time: it records where it is in the archive, and its text is read back from there.
+3. A background hook then splits what is new into chunks (what the user wrote with the whole reply that follows; a long exchange in several overlapping parts, never cut) and turns each chunk into a vector with an **embedding model**. Vectors are stored in the same SQLite database with [sqlite-vec](https://github.com/asg017/sqlite-vec).
 4. When Claude searches, the query is turned into a vector too, and the closest chunks are returned. The default **hybrid** mode combines this meaning-based search with exact text matching over the whole archive.
 
-**Upgrading from an earlier version**: after `/plugin update`, restart every open Claude Code session (each one keeps running the souvenir it started with until it is restarted). Nothing else is needed. The index is converted at the first start, then the chunks made before 0.6.0 are re-indexed whole in the background, a few minutes after each interaction, most recent sessions first; each range of a session is replaced at once, so searches stay complete meanwhile, and an interrupted run resumes where it stopped. `souvenir_index status` shows what is left. The excerpts of partial sessions (below) are protected by the database itself: even an older souvenir still running in a session not restarted cannot delete them.
+**Updating.** After `/plugin update`, start a new Claude Code session (a session already open keeps the version it started with). Your index is kept, and improved in the background as you work: `souvenir_index status` shows the progress.
 
-**Sessions older than the archive.** Before 0.6.0, souvenir kept only search excerpts (the first 2,000 characters of each exchange; tool calls by name only, without their input or results) and read Claude Code's files directly. Sessions whose transcript Claude Code deleted before 0.6.0 cannot be recovered in full: souvenir lists them as **partial**, shows and searches their excerpts, and never deletes them. Sessions still listed in Claude Code's old `sessions-index.json` with nothing kept are listed as **lost**.
+**Partial sessions.** A session whose transcript Claude Code deleted before souvenir could keep it whole is listed as **partial**: its search excerpts are kept, shown and searchable, and never deleted. A session known only from Claude Code's old session index, with nothing kept, is listed as **lost**.
 
 The embedding model runs on a server of your choice:
 
@@ -196,7 +196,7 @@ List all sessions for a project.
 | `offset` | Skip the first N sessions; the footer gives the next page's offset |
 | `include_sidechains` | Include subagent sessions |
 
-Each session shows its entry count, the same count `souvenir_read` pages through. Sessions whose transcript Claude Code deleted are listed from the archive; those deleted before 0.6.0 are marked **PARTIAL** (excerpts only) or **LOST** (nothing kept).
+Each session shows its entry count, the same count `souvenir_read` pages through. Sessions whose transcript Claude Code deleted are listed from the archive; those deleted before souvenir could keep them whole are marked **PARTIAL** (excerpts only) or **LOST** (nothing kept).
 
 ### souvenir_projects
 
@@ -277,7 +277,7 @@ Manage project file indexing (docs, code, config) and file versioning.
 | "requires Node.js >= 22.13" | Update Node.js; Claude Code runs the plugin with the `node` on your `PATH` |
 | "no sqlite-vec binary for linux-arm64" | Platform not supported yet; text search still works |
 | Settings change has no effect | Run `/reload-plugins` (or restart Claude Code) after `/plugin configure` |
-| First start after upgrading is slow | One-time migration of the index (about a minute for ~500k chunks), then the first archive of every transcript (about 2 minutes for 4 GB of transcripts). Added project files are indexed again once (0.6.0 cuts them whole) |
+| First start after upgrading is slow | One-time migration of the index (about a minute for ~500k chunks), then the first archive of every transcript (about 2 minutes for 4 GB of transcripts). Added project files are indexed again once |
 
 Set `SOUVENIR_LOG_LEVEL=info` (or `debug`) in your environment to get detailed logs on stderr (`claude --debug` writes them to `~/.claude/debug/`).
 
@@ -311,7 +311,7 @@ The current project is `CLAUDE_PROJECT_DIR`, which Claude Code gives the MCP ser
 
 ### Background indexing
 
-Hooks on Stop, UserPromptSubmit, PostToolUse and PreCompact start an asynchronous run: at most one at a time across all sessions (PID lock), at least 30 s apart. It archives every project's transcripts, then indexes the current project and its added files, then re-indexes outdated chunks (made before 0.6.0) for up to about 5 minutes. It never blocks Claude, and needs the embedding server only when there is something to embed; a failed run exits with an error on stderr. The MCP server does the same at startup and after its tool calls; inside it, archiving and index builds run one after the other (parallel searches would otherwise embed the same new messages twice).
+Hooks on Stop, UserPromptSubmit, PostToolUse and PreCompact start an asynchronous run: at most one at a time across all sessions (PID lock), at least 30 s apart. It archives every project's transcripts, then indexes the current project and its added files, then re-indexes chunks of an older format for up to about 5 minutes. It never blocks Claude, and needs the embedding server only when there is something to embed; a failed run exits with an error on stderr. The MCP server does the same at startup and after its tool calls; inside it, archiving and index builds run one after the other (parallel searches would otherwise embed the same new messages twice).
 
 ### Multi-agent and multi-project
 
