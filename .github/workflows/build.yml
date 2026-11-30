@@ -1,6 +1,7 @@
 # Claude Code runs the committed dist/ and vendor/sqlite-vec/bin/ as is (no build, no install
 # scripts on users' machines), so they must always match the sources and lockfiles.
 #
+# - Every PR (Dependabot's included) and push: fail if src/ does not typecheck (esbuild does not check types).
 # - Every push / PR: fail if dist/ is not the build of src/ + package-lock.json, or if the
 #   vendored sqlite-vec binaries are not exactly those pinned by vendor/sqlite-vec/package-lock.json.
 # - Dependabot PRs: a dependency bump changes the lockfile only, so rebuild and re-vendor,
@@ -25,6 +26,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
+      - run: npm run typecheck
       - run: npm run build
       - name: dist/ is up to date
         run: |
@@ -45,6 +47,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
+      # esbuild does not check types: fail here, before any rebuild is pushed to the PR branch
+      - run: npm run typecheck
       - run: npm run vendor
       - run: npm run build
       - name: Commit rebuilt dist/ and vendored binaries
