@@ -178,12 +178,13 @@ server.registerTool(
 
 Actions:
 - "list" (default): Show all projects with status.
-- "clean": Delete everything souvenir kept of projects whose folder no longer exists: their archived conversations, not only the search index. When Claude Code already deleted their transcripts, the archive is the only copy left. Only on the user's explicit request; asks the user to confirm when the client supports it.
+- "clean": Delete everything souvenir kept of one project (project="<dir_name>", whose folder may still exist), or, without project, of every project whose folder no longer exists: their archived conversations, not only the search index. When Claude Code already deleted their transcripts, the archive is the only copy left. Only on the user's explicit request; asks the user to confirm when the client supports it.
 
 Typical workflow: souvenir_projects → souvenir_sessions project="<dir_name>" → souvenir_read or souvenir_search.`,
     inputSchema: z.object({
-      action: z.enum(['list', 'clean']).optional().describe('Default: "list". "clean" deletes the archived conversations of projects whose folder no longer exists (user request only).'),
-      search: z.string().optional().describe('Filter projects whose path contains this text.'),
+      action: z.enum(['list', 'clean']).optional().describe('Default: "list". "clean" deletes the archived conversations of the given project, or of every project whose folder no longer exists (user request only).'),
+      project: z.string().optional().describe('For "clean": the only project to delete (exact directory name, or path). Refused while Claude Code still has its transcripts.'),
+      search: z.string().optional().describe('For "list": filter projects whose path contains this text.'),
     }),
   },
   toolHandler('souvenir_projects', (params, ctx) => handleSouvenirProjects(params, confirm(ctx), ctx)),

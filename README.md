@@ -204,10 +204,13 @@ List all projects with conversation history.
 
 | Parameter | Description |
 |-----------|-------------|
-| `action` | `list` (default) or `clean` (delete what souvenir kept of projects whose folder no longer exists, after your confirmation) |
-| `search` | Filter by path |
+| `action` | `list` (default) or `clean` (delete what souvenir kept of one project, or of every project whose folder no longer exists, after your confirmation) |
+| `project` | For `clean`: the only project to delete (exact directory name, or path) |
+| `search` | For `list`: filter by path |
 
 Lists the projects Claude Code still has and those it deleted whose sessions are in the archive. A project whose folder no longer exists is marked `[folder deleted]`; `clean` deletes its archived conversations, which can be the only copy left, so it only runs when you ask and confirm. A project on a drive that is not available (unplugged, not mounted) is marked `[drive not available]` and never cleaned. A project's path comes from Claude Code's session index or from its transcripts; a project whose path cannot be found is shown `[path unknown]` and never cleaned.
+
+These limits apply to `clean` without `project`. With `project`, it deletes that project's archived conversations only, whether or not its folder exists (the folder is not touched). It is refused while Claude Code still has transcripts of the project, which souvenir would archive again.
 
 ### souvenir_index
 

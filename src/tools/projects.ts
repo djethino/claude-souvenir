@@ -1,22 +1,32 @@
 import { existsSync } from 'fs';
 import { parse } from 'path';
-import { listProjectDirsOnDisk } from '../transcript/discovery.js';
-import { ensureArchived, archiveErrorNote, getProjectInfo, listProjectDirs } from '../archive/catalog.js';
+import { listProjectDirsOnDisk, listSourceFiles } from '../transcript/discovery.js';
+import { ensureArchived, archiveErrorNote, getProjectInfo, getSessions, listProjectDirs } from '../archive/catalog.js';
 import { getConfig } from '../config.js';
 import { deleteProject } from '../db/store.js';
+import { resolveProjectDir } from '../utils/paths.js';
 import { DECLINED, type Confirm } from './confirm.js';
 import { createProgressNotifier, type ToolContext } from './helpers.js';
 
 export async function handleSouvenirProjects(params: {
   search?: string;
   action?: 'list' | 'clean';
+  project?: string;
 }, confirm: Confirm, ctx?: ToolContext): Promise<string> {
+  // A filter the action ignores would make it act on other projects than the ones meant
+  if (params.action === 'clean' && params.search !== undefined) {
+    return 'Error: "search" only filters the list. To clean one project, give its directory name in "project".';
+  }
+  if (params.action !== 'clean' && params.project !== undefined) {
+    return 'Error: "project" is only for action "clean". To filter the list, use "search".';
+  }
+
   // Projects are read from the archive: copy what Claude Code wrote since the last copy first
   const note = archiveErrorNote(await ensureArchived(listProjectDirsOnDisk(), createProgressNotifier(ctx)));
   const noteBlock = note ? `${note}\n\n` : '';
 
   if (params.action === 'clean') {
-    return noteBlock + handleClean(confirm);
+    return noteBlock + (params.project !== undefined ? handleCleanOne(params.project, confirm) : handleClean(confirm));
   }
 
   const config = getConfig();
@@ -72,7 +82,7 @@ export async function handleSouvenirProjects(params: {
 }
 
 // ---------------------------------------------------------------------------
-// Delete what souvenir kept of projects whose folder was deleted
+// Delete what souvenir kept of projects: one named project, or those whose folder was deleted
 // ---------------------------------------------------------------------------
 
 /**
@@ -123,4 +133,38 @@ function handleClean(confirm: Confirm): string {
   }
   lines.push('', 'Transcript files still in ~/.claude/projects/ are left to Claude Code: souvenir archives them again while they exist.');
   return lines.join('\n');
+}
+
+/**
+ * Delete what souvenir kept of one project the user named, whether or not its folder exists (the
+ * folder itself is never touched). Refused while Claude Code still has files of it: souvenir would
+ * archive them again at once, and the excerpts of its partial sessions would be lost for nothing.
+ */
+function handleCleanOne(project: string, confirm: Confirm): string {
+  const dir = resolveProjectDir(project);
+  const info = listProjectDirs().includes(dir) ? getProjectInfo(dir) : null; // exact name only
+  if (!info) {
+    return `Error: no project "${dir}" in souvenir. Use action "list" to get the exact directory name.`;
+  }
+
+  const name = info.originalPath ?? dir;
+  const source = listSourceFiles(dir);
+  const remaining = source.transcripts.length + source.attachments.length;
+  if (remaining > 0) {
+    return `Error: Claude Code still has ${remaining} file(s) of ${name} in its projects folder: souvenir would archive them again. Nothing was deleted. The user must delete them first, or wait until Claude Code does.`;
+  }
+
+  const sessions = getSessions(dir).filter((s) => s.availability !== 'lost');
+  const question = [
+    `souvenir: delete everything souvenir kept of ${name} (${sessions.length} sessions and their subagents)?`,
+    'This deletes its archived conversations, not only the search index. Claude Code no longer has their transcripts: souvenir\'s archive is the only copy left, it cannot be undone. The project folder is not touched.',
+    ...sessions.map((s) => `- ${s.created.slice(0, 10) || '???'} ${s.summary || s.firstPrompt.replace(/\s+/g, ' ').slice(0, 80) || s.sessionId}`),
+  ];
+  // Deletes the only copy of conversations: never without the user's answer
+  if (!confirm(question.join('\n'), { required: true })) {
+    return DECLINED;
+  }
+
+  deleteProject(dir);
+  return `Deleted ${name}: ${sessions.length} sessions.`;
 }

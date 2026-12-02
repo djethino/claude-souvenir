@@ -38893,12 +38893,18 @@ function confirmFor(ctx, legacyCapabilities) {
 
 // src/tools/projects.ts
 async function handleSouvenirProjects(params, confirm2, ctx) {
+  if (params.action === "clean" && params.search !== void 0) {
+    return 'Error: "search" only filters the list. To clean one project, give its directory name in "project".';
+  }
+  if (params.action !== "clean" && params.project !== void 0) {
+    return 'Error: "project" is only for action "clean". To filter the list, use "search".';
+  }
   const note = archiveErrorNote(await ensureArchived(listProjectDirsOnDisk(), createProgressNotifier(ctx)));
   const noteBlock = note ? `${note}
 
 ` : "";
   if (params.action === "clean") {
-    return noteBlock + handleClean(confirm2);
+    return noteBlock + (params.project !== void 0 ? handleCleanOne(params.project, confirm2) : handleClean(confirm2));
   }
   const config2 = getConfig();
   const onDisk = new Set(listProjectDirsOnDisk());
@@ -38967,6 +38973,30 @@ function handleClean(confirm2) {
   }
   lines.push("", "Transcript files still in ~/.claude/projects/ are left to Claude Code: souvenir archives them again while they exist.");
   return lines.join("\n");
+}
+function handleCleanOne(project, confirm2) {
+  const dir = resolveProjectDir(project);
+  const info = listProjectDirs().includes(dir) ? getProjectInfo(dir) : null;
+  if (!info) {
+    return `Error: no project "${dir}" in souvenir. Use action "list" to get the exact directory name.`;
+  }
+  const name = info.originalPath ?? dir;
+  const source = listSourceFiles(dir);
+  const remaining = source.transcripts.length + source.attachments.length;
+  if (remaining > 0) {
+    return `Error: Claude Code still has ${remaining} file(s) of ${name} in its projects folder: souvenir would archive them again. Nothing was deleted. The user must delete them first, or wait until Claude Code does.`;
+  }
+  const sessions = getSessions(dir).filter((s) => s.availability !== "lost");
+  const question = [
+    `souvenir: delete everything souvenir kept of ${name} (${sessions.length} sessions and their subagents)?`,
+    "This deletes its archived conversations, not only the search index. Claude Code no longer has their transcripts: souvenir's archive is the only copy left, it cannot be undone. The project folder is not touched.",
+    ...sessions.map((s) => `- ${s.created.slice(0, 10) || "???"} ${s.summary || s.firstPrompt.replace(/\s+/g, " ").slice(0, 80) || s.sessionId}`)
+  ];
+  if (!confirm2(question.join("\n"), { required: true })) {
+    return DECLINED;
+  }
+  deleteProject(dir);
+  return `Deleted ${name}: ${sessions.length} sessions.`;
 }
 
 // src/tools/index-mgmt.ts
@@ -40788,7 +40818,7 @@ var INSTRUCTIONS = `souvenir searches this user's past Claude Code conversations
 - For work done in another project, search with project "all" (souvenir_projects lists them).
 - To learn why some code or a commit changed, search the commit hash or the file name in the conversations: the session that made the change holds the reason.
 - Past sessions are also resources (souvenir://session/<session_id>) that the user can cite with @; the @ list holds the 50 most recent of the project, souvenir_sessions lists them all, page by page.`;
-var server = new McpServer({ name: "souvenir", version: "0.6.0" }, { instructions: INSTRUCTIONS });
+var server = new McpServer({ name: "souvenir", version: "0.7.0" }, { instructions: INSTRUCTIONS });
 var READ_ONLY = { readOnlyHint: true };
 var LARGE_RESULT_META = { "anthropic/maxResultSizeChars": 1e5 };
 function toolHandler(name, handler) {
@@ -40907,12 +40937,13 @@ server.registerTool(
 
 Actions:
 - "list" (default): Show all projects with status.
-- "clean": Delete everything souvenir kept of projects whose folder no longer exists: their archived conversations, not only the search index. When Claude Code already deleted their transcripts, the archive is the only copy left. Only on the user's explicit request; asks the user to confirm when the client supports it.
+- "clean": Delete everything souvenir kept of one project (project="<dir_name>", whose folder may still exist), or, without project, of every project whose folder no longer exists: their archived conversations, not only the search index. When Claude Code already deleted their transcripts, the archive is the only copy left. Only on the user's explicit request; asks the user to confirm when the client supports it.
 
 Typical workflow: souvenir_projects \u2192 souvenir_sessions project="<dir_name>" \u2192 souvenir_read or souvenir_search.`,
     inputSchema: external_exports.object({
-      action: external_exports.enum(["list", "clean"]).optional().describe('Default: "list". "clean" deletes the archived conversations of projects whose folder no longer exists (user request only).'),
-      search: external_exports.string().optional().describe("Filter projects whose path contains this text.")
+      action: external_exports.enum(["list", "clean"]).optional().describe('Default: "list". "clean" deletes the archived conversations of the given project, or of every project whose folder no longer exists (user request only).'),
+      project: external_exports.string().optional().describe('For "clean": the only project to delete (exact directory name, or path). Refused while Claude Code still has its transcripts.'),
+      search: external_exports.string().optional().describe('For "list": filter projects whose path contains this text.')
     })
   },
   toolHandler("souvenir_projects", (params, ctx) => handleSouvenirProjects(params, confirm(ctx), ctx))
