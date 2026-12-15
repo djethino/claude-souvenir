@@ -1,6 +1,6 @@
 {
   "name": "asymptomatik-souvenir",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "MCP server for searching and browsing Claude Code conversation transcripts",
   "type": "module",
   "bin": {
@@ -18,8 +18,8 @@
     "prepublishOnly": "npm run build"
   },
   "devDependencies": {
-    "@modelcontextprotocol/server": "^2.4.0",
-    "@types/node": "^22.20.7",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@types/node": "^22.20.8",
     "esbuild": "0.28.2",
     "typescript": "^7.0.2",
     "zod": "^4.6.7"
