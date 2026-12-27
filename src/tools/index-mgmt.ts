@@ -74,7 +74,7 @@ function getStatusReport(projectFilter?: string): string {
     const { lines: oldLines, attachments, chunks, freeBytes } = compacting;
     lines.push(oldLines + attachments + chunks > 0
       ? `  Being compacted in the background (everything stays readable meanwhile): ${oldLines} lines, ${attachments} saved files and ${chunks} chunks left, then the database file shrinks.`
-      : `  Compacted: ${formatSize(freeBytes)} being given back to the disk in the background.`);
+      : `  Free space in the database file: ${formatSize(freeBytes)}, given back to the disk in the background.`);
   }
   lines.push('');
   lines.push('Semantic Index Status:');

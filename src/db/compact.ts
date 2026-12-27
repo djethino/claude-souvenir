@@ -24,7 +24,7 @@ import { setTimeout as sleep } from 'timers/promises';
 import { inflateRawSync } from 'zlib';
 import { logger } from '../utils/logger.js';
 import { prepareBlob, prepareLines, readBlob, readBlockLines, storeBlob, writeLines } from '../archive/blocks.js';
-import { allRows, getRow, inTransaction, type Db } from './sqlite.js';
+import { allRows, getRow, inTransaction, iterateRows, type Db } from './sqlite.js';
 import { tableExists, vectorTableDimensions } from './identity.js';
 import {
   COMPACT_TABLES, CHUNK_VECTORS, EXCERPT_VECTORS, KEEP_PARTIAL_EXCERPTS, OLD_ATTACHMENTS, OLD_CHUNKS, OLD_LINES,
@@ -36,10 +36,15 @@ import { quantize, timestampMs } from './vectors.js';
 const BATCH_BYTES = 4 * 1024 * 1024;
 const BATCH_LINES = 1000;
 const BATCH_CHUNKS = 1000;
-/** How long one step giving space back should hold the write lock: its number of pages adapts to it. */
-const RECLAIM_STEP_MS = 150;
-/** Pause between two transactions, for the other sessions waiting to write. */
-const PAUSE_MS = 10;
+/** How long one step giving space back may hold the write lock. */
+const RECLAIM_STEP_MS = 250;
+/** Pages one step may move: they go through the log first, which must fit on a nearly full disk. */
+const RECLAIM_STEP_PAGES = 1000;
+/**
+ * Pause between two transactions, for the other sessions waiting to write: SQLite does not queue
+ * them, each tries again every 100 ms at most. A shorter pause could make them miss every turn.
+ */
+const PAUSE_MS = 120;
 /** Free space inside the file worth giving back (new conversations reuse less than that). */
 const RECLAIM_BYTES = 64 * 1024 * 1024;
 
@@ -108,6 +113,11 @@ export function compactProgress(db: Db): CompactProgress | null {
     const progress = { lines: count(OLD_LINES), attachments: count(OLD_ATTACHMENTS), chunks: count(OLD_CHUNKS), freeBytes: freeBytes(db) };
     return isConverted(db) && progress.freeBytes < RECLAIM_BYTES ? null : progress;
   }, 'read');
+}
+
+/** Whether old rows are still being converted. False for a converted database, even with space to give back. */
+export function isConverting(db: Db): boolean {
+  return !isConverted(db);
 }
 
 function isConverted(db: Db): boolean {
@@ -290,13 +300,15 @@ async function reclaimSpace(db: Db, more: () => boolean): Promise<boolean> {
   const started = Date.now();
   const before = freeBytes(db);
   if (before < RECLAIM_BYTES) return true;
-  let pages = 100;
   for (let free = pragma(db, 'freelist_count'); free > 0;) {
     if (!more()) return false;
-    const stepStarted = Date.now();
-    db.exec(`PRAGMA incremental_vacuum(${pages})`);
-    const elapsed = Math.max(1, Date.now() - stepStarted);
-    pages = Math.max(20, Math.min(20_000, Math.round(pages * Math.min(2, RECLAIM_STEP_MS / elapsed))));
+    inTransaction(db, () => {
+      // One row per page moved: the time is checked at each, a page costs far more in a large database
+      const stepEnd = Date.now() + RECLAIM_STEP_MS;
+      for (const _page of iterateRows(db, `PRAGMA incremental_vacuum(${RECLAIM_STEP_PAGES})`)) {
+        if (Date.now() >= stepEnd) break;
+      }
+    });
     const left = pragma(db, 'freelist_count');
     if (left >= free) break; // other sessions free pages as fast: the next run goes on
     free = left;

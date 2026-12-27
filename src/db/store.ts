@@ -78,15 +78,17 @@ export function getDb(): Db {
 
   const db = openDatabase(getDbPath(), 'transcripts');
   try {
-    if (hasOldTables(db)) upgradeToSchema5(db);
-    switchToCompactStorage(db);
-    markIndexedBeforeUpgrade(db);
+    if (!isUpToDate(db)) {
+      if (hasOldTables(db)) upgradeToSchema5(db);
+      switchToCompactStorage(db);
+      markIndexedBeforeUpgrade(db);
 
-    // Store schema version
-    db.prepare('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)').run(
-      'schema_version',
-      String(SCHEMA_VERSION),
-    );
+      // Last: it says that all the above is done
+      db.prepare('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)').run(
+        'schema_version',
+        String(SCHEMA_VERSION),
+      );
+    }
   } catch (err) {
     // Keep no half-initialized connection: the next call retries from scratch
     db.close();
@@ -96,6 +98,12 @@ export function getDb(): Db {
   _db = db;
   logger.info('Database initialized');
   return db;
+}
+
+/** Whether the tables are those of this version: opening the database then writes nothing, so needs no lock. */
+function isUpToDate(db: Db): boolean {
+  return tableExists(db, 'metadata') && !hasOldTables(db)
+    && getRow<{ value: string }>(db, "SELECT value FROM metadata WHERE key = 'schema_version'")?.value === String(SCHEMA_VERSION);
 }
 
 /** Bring a database of any older schema to schema 5, the one switchToCompactStorage starts from. */

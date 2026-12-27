@@ -766,6 +766,16 @@ function getRow(db, sql, ...params) {
 function allRows(db, sql, ...params) {
   return db.prepare(sql).all(...params);
 }
+var statementsInUse = /* @__PURE__ */ new Set();
+function* iterateRows(db, sql, ...params) {
+  const statement = db.prepare(sql);
+  statementsInUse.add(statement);
+  try {
+    for (const row of statement.iterate(...params)) yield row;
+  } finally {
+    statementsInUse.delete(statement);
+  }
+}
 function vectorBlob(vector) {
   return new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
 }
@@ -1059,8 +1069,9 @@ function timestampMs(timestamp) {
 var BATCH_BYTES = 4 * 1024 * 1024;
 var BATCH_LINES = 1e3;
 var BATCH_CHUNKS = 1e3;
-var RECLAIM_STEP_MS = 150;
-var PAUSE_MS = 10;
+var RECLAIM_STEP_MS = 250;
+var RECLAIM_STEP_PAGES = 1e3;
+var PAUSE_MS = 120;
 var RECLAIM_BYTES = 64 * 1024 * 1024;
 var GUARD = "souvenir was updated: restart Claude Code to use it in this session";
 var GUARDED_NAMES = ["transcript_files", "transcript_lines", "transcript_attachments", "chunks"];
@@ -1260,13 +1271,14 @@ async function reclaimSpace(db, more) {
   const started = Date.now();
   const before = freeBytes(db);
   if (before < RECLAIM_BYTES) return true;
-  let pages = 100;
   for (let free = pragma(db, "freelist_count"); free > 0; ) {
     if (!more()) return false;
-    const stepStarted = Date.now();
-    db.exec(`PRAGMA incremental_vacuum(${pages})`);
-    const elapsed = Math.max(1, Date.now() - stepStarted);
-    pages = Math.max(20, Math.min(2e4, Math.round(pages * Math.min(2, RECLAIM_STEP_MS / elapsed))));
+    inTransaction(db, () => {
+      const stepEnd = Date.now() + RECLAIM_STEP_MS;
+      for (const _page of iterateRows(db, `PRAGMA incremental_vacuum(${RECLAIM_STEP_PAGES})`)) {
+        if (Date.now() >= stepEnd) break;
+      }
+    });
     const left = pragma(db, "freelist_count");
     if (left >= free) break;
     free = left;
@@ -1286,13 +1298,15 @@ function getDb() {
   if (_db) return _db;
   const db = openDatabase(getDbPath(), "transcripts");
   try {
-    if (hasOldTables(db)) upgradeToSchema5(db);
-    switchToCompactStorage(db);
-    markIndexedBeforeUpgrade(db);
-    db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)").run(
-      "schema_version",
-      String(SCHEMA_VERSION)
-    );
+    if (!isUpToDate(db)) {
+      if (hasOldTables(db)) upgradeToSchema5(db);
+      switchToCompactStorage(db);
+      markIndexedBeforeUpgrade(db);
+      db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)").run(
+        "schema_version",
+        String(SCHEMA_VERSION)
+      );
+    }
   } catch (err) {
     db.close();
     throw err;
@@ -1300,6 +1314,9 @@ function getDb() {
   _db = db;
   logger.info("Database initialized");
   return db;
+}
+function isUpToDate(db) {
+  return tableExists(db, "metadata") && !hasOldTables(db) && getRow(db, "SELECT value FROM metadata WHERE key = 'schema_version'")?.value === String(SCHEMA_VERSION);
 }
 function upgradeToSchema5(db) {
   try {

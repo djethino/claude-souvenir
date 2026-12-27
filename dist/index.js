@@ -37096,6 +37096,9 @@ function compactProgress(db) {
     return isConverted(db) && progress.freeBytes < RECLAIM_BYTES ? null : progress;
   }, "read");
 }
+function isConverting(db) {
+  return !isConverted(db);
+}
 function isConverted(db) {
   return ![OLD_LINES, OLD_ATTACHMENTS, OLD_CHUNKS].some((table) => tableExists(db, table));
 }
@@ -37115,13 +37118,15 @@ function getDb() {
   if (_db) return _db;
   const db = openDatabase(getDbPath(), "transcripts");
   try {
-    if (hasOldTables(db)) upgradeToSchema5(db);
-    switchToCompactStorage(db);
-    markIndexedBeforeUpgrade(db);
-    db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)").run(
-      "schema_version",
-      String(SCHEMA_VERSION)
-    );
+    if (!isUpToDate(db)) {
+      if (hasOldTables(db)) upgradeToSchema5(db);
+      switchToCompactStorage(db);
+      markIndexedBeforeUpgrade(db);
+      db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)").run(
+        "schema_version",
+        String(SCHEMA_VERSION)
+      );
+    }
   } catch (err) {
     db.close();
     throw err;
@@ -37129,6 +37134,9 @@ function getDb() {
   _db = db;
   logger.info("Database initialized");
   return db;
+}
+function isUpToDate(db) {
+  return tableExists(db, "metadata") && !hasOldTables(db) && getRow(db, "SELECT value FROM metadata WHERE key = 'schema_version'")?.value === String(SCHEMA_VERSION);
 }
 function upgradeToSchema5(db) {
   try {
@@ -41047,7 +41055,7 @@ function getStatusReport(projectFilter) {
   const compacting = compactProgress(getDb());
   if (compacting) {
     const { lines: oldLines, attachments, chunks, freeBytes: freeBytes2 } = compacting;
-    lines.push(oldLines + attachments + chunks > 0 ? `  Being compacted in the background (everything stays readable meanwhile): ${oldLines} lines, ${attachments} saved files and ${chunks} chunks left, then the database file shrinks.` : `  Compacted: ${formatSize2(freeBytes2)} being given back to the disk in the background.`);
+    lines.push(oldLines + attachments + chunks > 0 ? `  Being compacted in the background (everything stays readable meanwhile): ${oldLines} lines, ${attachments} saved files and ${chunks} chunks left, then the database file shrinks.` : `  Free space in the database file: ${formatSize2(freeBytes2)}, given back to the disk in the background.`);
   }
   lines.push("");
   lines.push("Semantic Index Status:");
@@ -42672,6 +42680,28 @@ function scheduleBackgroundIndex() {
   })();
 }
 
+// src/tools/compact-notice.ts
+var CONVERSATION_TOOLS = /* @__PURE__ */ new Set(["souvenir_search", "souvenir_read", "souvenir_sessions", "souvenir_projects"]);
+var CONVERTING = "souvenir is converting its database to a smaller format in the background (once, after an update)";
+var told = false;
+function converting() {
+  try {
+    return isConverting(getDb());
+  } catch {
+    return false;
+  }
+}
+function conversionNote(tool) {
+  if (told || !CONVERSATION_TOOLS.has(tool) || !converting()) return null;
+  told = true;
+  return `Note: ${CONVERTING}. Nothing is missing from results because of it; calls may only be slower meanwhile. Nothing to do.`;
+}
+function busyAdvice(message) {
+  if (!/database is locked|SQLITE_BUSY/i.test(message)) return null;
+  const why = converting() ? CONVERTING : "another Claude Code session is writing to it";
+  return `The database is busy: ${why}. Nothing is lost: call this tool again in a few seconds. Do not delete, move or repair the database files.`;
+}
+
 // src/resources.ts
 var LISTED_SESSIONS = 50;
 function sessionUri(sessionId) {
@@ -42832,12 +42862,14 @@ function toolHandler(name, handler) {
   return async (params, ctx) => {
     try {
       const result = await handler(params, ctx);
-      return { content: typeof result === "string" ? [{ type: "text", text: result }] : result };
+      const content = typeof result === "string" ? [{ type: "text", text: result }] : result;
+      const note = conversionNote(name);
+      return { content: note ? [...content, { type: "text", text: note }] : content };
     } catch (err) {
       if (err instanceof ConfirmationNeeded) return err.toInputRequired();
       const msg = errorMessage(err);
       logger.error(`${name} error:`, msg);
-      return { content: [{ type: "text", text: `Error: ${msg}` }], isError: true };
+      return { content: [{ type: "text", text: [`Error: ${msg}`, busyAdvice(msg)].filter(Boolean).join("\n") }], isError: true };
     } finally {
       scheduleBackgroundIndex();
     }

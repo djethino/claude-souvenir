@@ -14,6 +14,7 @@ import { handleSouvenirTree } from './tools/tree.js';
 import { scheduleBackgroundIndex, abortBackgroundIndex, waitForIndexing } from './indexer/background.js';
 import type { ToolContext } from './tools/helpers.js';
 import { disposeSingletonProvider, errorMessage } from './tools/helpers.js';
+import { busyAdvice, conversionNote } from './tools/compact-notice.js';
 import { ConfirmationNeeded, confirmFor, type Confirm } from './tools/confirm.js';
 import { registerSessionResources } from './resources.js';
 import { registerPrompts } from './prompts.js';
@@ -56,12 +57,14 @@ function toolHandler<T>(name: string, handler: (params: T, ctx: ToolContext) => 
   return async (params: T, ctx: ToolContext): Promise<CallToolResult | InputRequiredResult> => {
     try {
       const result = await handler(params, ctx);
-      return { content: typeof result === 'string' ? [{ type: 'text', text: result }] : result };
+      const content: CallToolResult['content'] = typeof result === 'string' ? [{ type: 'text', text: result }] : result;
+      const note = conversionNote(name);
+      return { content: note ? [...content, { type: 'text', text: note }] : content };
     } catch (err) {
       if (err instanceof ConfirmationNeeded) return err.toInputRequired();
       const msg = errorMessage(err);
       logger.error(`${name} error:`, msg);
-      return { content: [{ type: 'text', text: `Error: ${msg}` }], isError: true };
+      return { content: [{ type: 'text', text: [`Error: ${msg}`, busyAdvice(msg)].filter(Boolean).join('\n') }], isError: true };
     } finally {
       scheduleBackgroundIndex();
     }
