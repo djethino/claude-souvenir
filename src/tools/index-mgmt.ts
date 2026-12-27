@@ -50,7 +50,7 @@ export async function handleSouvenirIndex(params: {
 function getStatusReport(projectFilter?: string): string {
   // Opening the DB reads the status without loading any embedding provider
   getDb();
-  const projectDir = projectFilter ? resolveProjectDir(projectFilter) : undefined;
+  const projectDir = projectFilter && projectFilter !== 'all' ? resolveProjectDir(projectFilter) : undefined;
   const identity = getIndexIdentity();
   const status = getIndexStatus(projectDir);
   const archive = getArchiveStats(projectDir);

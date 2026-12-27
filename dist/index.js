@@ -37064,6 +37064,7 @@ function switchToCompactStorage(db) {
       db.exec(`ALTER TABLE transcript_lines RENAME TO ${OLD_LINES}`);
       db.exec(`ALTER TABLE transcript_attachments RENAME TO ${OLD_ATTACHMENTS}`);
       db.exec(`ALTER TABLE chunks RENAME TO ${OLD_CHUNKS}`);
+      db.exec("DROP INDEX IF EXISTS idx_chunks_role");
     }
     db.exec(COMPACT_TABLES);
     if (old) {
@@ -41035,7 +41036,7 @@ Fix it with /plugin configure asymptomatik-souvenir, then /reload-plugins.`;
 }
 function getStatusReport(projectFilter) {
   getDb();
-  const projectDir = projectFilter ? resolveProjectDir(projectFilter) : void 0;
+  const projectDir = projectFilter && projectFilter !== "all" ? resolveProjectDir(projectFilter) : void 0;
   const identity = getIndexIdentity();
   const status = getIndexStatus(projectDir);
   const archive = getArchiveStats(projectDir);

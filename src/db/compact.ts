@@ -70,6 +70,8 @@ export function switchToCompactStorage(db: Db): void {
       db.exec(`ALTER TABLE transcript_lines RENAME TO ${OLD_LINES}`);
       db.exec(`ALTER TABLE transcript_attachments RENAME TO ${OLD_ATTACHMENTS}`);
       db.exec(`ALTER TABLE chunks RENAME TO ${OLD_CHUNKS}`);
+      // Read through a view, SQLite would prefer it to the index on sessions: half a second per session
+      db.exec('DROP INDEX IF EXISTS idx_chunks_role');
     }
     db.exec(COMPACT_TABLES);
     if (old) {

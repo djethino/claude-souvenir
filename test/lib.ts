@@ -1,5 +1,6 @@
 /** What the tests use of the sources, bundled by scripts/test.mjs. */
 export { getDb, closeDb, deleteProject, searchSemantic } from '../src/db/store.js';
+export { handleSouvenirIndex } from '../src/tools/index-mgmt.js';
 export { conversionNote, busyAdvice } from '../src/tools/compact-notice.js';
 export { compactStorage, compactProgress } from '../src/db/compact.js';
 export { inTransaction, openDatabase } from '../src/db/sqlite.js';
