@@ -7,6 +7,7 @@ import { archiveBacklog, archiveInProgress } from '../archive/archiver.js';
 import { listProjectDirsOnDisk } from '../transcript/discovery.js';
 import { buildIndex } from '../db/indexer.js';
 import { getDb, getIndexStatus, getIndexIdentity, fullVacuum, countOldChunks, getIndexProgress, isProjectIndexed } from '../db/store.js';
+import { compactProgress } from '../db/compact.js';
 import { docsDbExists, getDocsIndexIdentity, getDocsChunkCount } from '../docs/store.js';
 import { describeIdentity, sameIdentity } from '../embedding/provider.js';
 import { findModelPrompts } from '../embedding/models.js';
@@ -68,6 +69,13 @@ function getStatusReport(projectFilter?: string): string {
   lines.push(`  Saved files (tool results, images …): ${archive.attachments} | ${formatSize(archive.attachmentBytes)} compressed`);
   lines.push(`  Transcripts Claude Code deleted, read from the archive: ${archive.sourcesGone}`);
   if (archive.errors > 0) lines.push(`  Transcripts that could not be archived further: ${archive.errors} (souvenir_sessions and souvenir_read report why)`);
+  const compacting = compactProgress(getDb());
+  if (compacting) {
+    const { lines: oldLines, attachments, chunks, freeBytes } = compacting;
+    lines.push(oldLines + attachments + chunks > 0
+      ? `  Being compacted in the background (everything stays readable meanwhile): ${oldLines} lines, ${attachments} saved files and ${chunks} chunks left, then the database file shrinks.`
+      : `  Compacted: ${formatSize(freeBytes)} being given back to the disk in the background.`);
+  }
   lines.push('');
   lines.push('Semantic Index Status:');
   lines.push(`  Built with: ${identity ? describeIdentity(identity) : 'not built yet'}`);

@@ -1,0 +1,8 @@
+/** What the tests use of the sources, bundled by scripts/test.mjs. */
+export { getDb, closeDb, deleteProject, searchSemantic } from '../src/db/store.js';
+export { compactStorage, compactProgress } from '../src/db/compact.js';
+export { inTransaction, openDatabase } from '../src/db/sqlite.js';
+export { SCHEMA_5_TABLES, createChunkVectorsTable } from '../src/db/schema.js';
+export { prepareLines, readBlockLines } from '../src/archive/blocks.js';
+export { archivedLines, getArchivedFile, getAttachment } from '../src/archive/store.js';
+export { archiveProjects } from '../src/archive/archiver.js';

@@ -11,7 +11,7 @@ import {
 import { getConfig } from '../config.js';
 import { resolveProjectDir } from '../utils/paths.js';
 import { archiveErrorNote, ensureArchived, findSession, listProjectDirs, resolveCurrentSession } from '../archive/catalog.js';
-import { decompress, getAttachment, getAttachments } from '../archive/store.js';
+import { getAttachment, getAttachments } from '../archive/store.js';
 import { getSessionChunks, type ChunkRow } from '../db/store.js';
 import type { DetailLevel, SessionInfo, TranscriptEntry } from '../transcript/types.js';
 
@@ -440,7 +440,7 @@ function readSavedFile(path: string): ReadContent {
   for (let i = 0; i < segments.length; i++) {
     const saved = getAttachment(segments.slice(i).join('/'));
     if (!saved) continue;
-    const data = decompress(saved.data);
+    const data = saved.content;
     const extension = saved.file_key.slice(saved.file_key.lastIndexOf('.') + 1).toLowerCase();
     const label = `Saved file ${saved.file_key} (${saved.size} bytes, session ${saved.session_id})`;
     const mimeType = IMAGE_TYPES[extension];

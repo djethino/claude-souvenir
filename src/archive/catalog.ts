@@ -38,7 +38,7 @@ export function archiveErrorNote(report: ArchiveReport): string | null {
 export function listProjectDirs(): string[] {
   const dirs = new Set(listProjectDirsOnDisk());
   for (const dir of getArchivedProjectDirs()) dirs.add(dir);
-  for (const { project_dir } of allRows<{ project_dir: string }>(getDb(), 'SELECT DISTINCT project_dir FROM chunks')) {
+  for (const { project_dir } of allRows<{ project_dir: string }>(getDb(), 'SELECT DISTINCT project_dir FROM chunk_sessions')) {
     dirs.add(project_dir);
   }
   return [...dirs];
@@ -57,15 +57,15 @@ function legacySessions(projectDir: string, sessionId?: string): LegacySessionRo
   const params = sessionId ? [projectDir, projectDir, sessionId] : [projectDir, projectDir];
   return allRows<LegacySessionRow>(getDb(), `
     SELECT session_id, COUNT(*) AS excerpts, MIN(timestamp) AS first_ts, MAX(timestamp) AS last_ts
-    FROM chunks
-    WHERE project_dir = ? AND session_id NOT IN (SELECT session_id FROM transcript_files WHERE project_dir = ?) ${filter}
+    FROM chunk_rows
+    WHERE project_dir = ? AND session_id NOT IN (SELECT session_id FROM archive_files WHERE project_dir = ?) ${filter}
     GROUP BY session_id`, ...params);
 }
 
 /** The user's words in a session's first excerpt ("USER: …\nASSISTANT: …"). */
 function legacyFirstPrompt(projectDir: string, sessionId: string): string {
   const first = getRow<{ content_text: string }>(getDb(),
-    "SELECT content_text FROM chunks WHERE session_id = ? AND project_dir = ? AND role = 'turn' ORDER BY line_number, part LIMIT 1",
+    "SELECT content_text FROM chunk_rows WHERE session_id = ? AND project_dir = ? AND role = 'turn' ORDER BY line_number, part LIMIT 1",
     sessionId, projectDir)?.content_text ?? '';
   if (!first.startsWith('USER: ')) return '';
   const end = first.indexOf('\nASSISTANT: ');
@@ -211,7 +211,7 @@ export function findSession(sessionId: string, projectDir?: string): SessionInfo
 
   const legacyDirs = projectDir
     ? [projectDir]
-    : allRows<{ project_dir: string }>(getDb(), 'SELECT DISTINCT project_dir FROM chunks WHERE session_id = ?', sessionId).map((r) => r.project_dir);
+    : allRows<{ project_dir: string }>(getDb(), 'SELECT DISTINCT project_dir FROM chunk_sessions WHERE session_id = ?', sessionId).map((r) => r.project_dir);
   for (const dir of legacyDirs) {
     const row = legacySessions(dir, sessionId)[0];
     if (row) return fromLegacy(dir, row, loadSessionIndex(dir)?.entries.find((e) => e.sessionId === sessionId));

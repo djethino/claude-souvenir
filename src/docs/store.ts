@@ -190,7 +190,7 @@ function migrateDocChunksTable(db: Db): void {
       DELETE FROM doc_index_state;
     `);
     return true;
-  }, 'IMMEDIATE');
+  });
   if (!migrated) return;
   db.exec('PRAGMA incremental_vacuum');
   logger.info(`Doc chunks table migrated to schema ${DOCS_SCHEMA_VERSION}: every file will be indexed again`);

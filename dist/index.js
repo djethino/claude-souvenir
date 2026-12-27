@@ -27556,9 +27556,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       const rhs = this.rhs === void 0 ? "" : ` = ${this.rhs}`;
       return `${varKind} ${this.name}${rhs};` + _n;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       if (!names[this.name.str]) return;
-      if (this.rhs) this.rhs = optimizeExpr(this.rhs, names, constants);
+      if (this.rhs) this.rhs = optimizeExpr(this.rhs, names, constants2);
       return this;
     }
     get names() {
@@ -27575,9 +27575,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     render({ _n }) {
       return `${this.lhs} = ${this.rhs};` + _n;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       if (this.lhs instanceof code_1.Name && !names[this.lhs.str] && !this.sideEffects) return;
-      this.rhs = optimizeExpr(this.rhs, names, constants);
+      this.rhs = optimizeExpr(this.rhs, names, constants2);
       return this;
     }
     get names() {
@@ -27636,8 +27636,8 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     optimizeNodes() {
       return `${this.code}` ? this : void 0;
     }
-    optimizeNames(names, constants) {
-      this.code = optimizeExpr(this.code, names, constants);
+    optimizeNames(names, constants2) {
+      this.code = optimizeExpr(this.code, names, constants2);
       return this;
     }
     get names() {
@@ -27663,12 +27663,12 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       }
       return nodes.length > 0 ? this : void 0;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       const { nodes } = this;
       let i = nodes.length;
       while (i--) {
         const n = nodes[i];
-        if (n.optimizeNames(names, constants)) continue;
+        if (n.optimizeNames(names, constants2)) continue;
         subtractNames(names, n.names);
         nodes.splice(i, 1);
       }
@@ -27715,11 +27715,11 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       if (cond === false || !this.nodes.length) return void 0;
       return this;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       var _a3;
-      this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants);
-      if (!(super.optimizeNames(names, constants) || this.else)) return;
-      this.condition = optimizeExpr(this.condition, names, constants);
+      this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants2);
+      if (!(super.optimizeNames(names, constants2) || this.else)) return;
+      this.condition = optimizeExpr(this.condition, names, constants2);
       return this;
     }
     get names() {
@@ -27741,9 +27741,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     render(opts) {
       return `for(${this.iteration})` + super.render(opts);
     }
-    optimizeNames(names, constants) {
-      if (!super.optimizeNames(names, constants)) return;
-      this.iteration = optimizeExpr(this.iteration, names, constants);
+    optimizeNames(names, constants2) {
+      if (!super.optimizeNames(names, constants2)) return;
+      this.iteration = optimizeExpr(this.iteration, names, constants2);
       return this;
     }
     get names() {
@@ -27778,9 +27778,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     render(opts) {
       return `for(${this.varKind} ${this.name} ${this.loop} ${this.iterable})` + super.render(opts);
     }
-    optimizeNames(names, constants) {
-      if (!super.optimizeNames(names, constants)) return;
-      this.iterable = optimizeExpr(this.iterable, names, constants);
+    optimizeNames(names, constants2) {
+      if (!super.optimizeNames(names, constants2)) return;
+      this.iterable = optimizeExpr(this.iterable, names, constants2);
       return this;
     }
     get names() {
@@ -27819,11 +27819,11 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       (_b = this.finally) === null || _b === void 0 || _b.optimizeNodes();
       return this;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       var _a3, _b;
-      super.optimizeNames(names, constants);
-      (_a3 = this.catch) === null || _a3 === void 0 || _a3.optimizeNames(names, constants);
-      (_b = this.finally) === null || _b === void 0 || _b.optimizeNames(names, constants);
+      super.optimizeNames(names, constants2);
+      (_a3 = this.catch) === null || _a3 === void 0 || _a3.optimizeNames(names, constants2);
+      (_b = this.finally) === null || _b === void 0 || _b.optimizeNames(names, constants2);
       return this;
     }
     get names() {
@@ -28072,7 +28072,7 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
   function addExprNames(names, from) {
     return from instanceof code_1._CodeOrName ? addNames(names, from.names) : names;
   }
-  function optimizeExpr(expr, names, constants) {
+  function optimizeExpr(expr, names, constants2) {
     if (expr instanceof code_1.Name) return replaceName(expr);
     if (!canOptimize(expr)) return expr;
     return new code_1._Code(expr._items.reduce((items, c) => {
@@ -28082,13 +28082,13 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       return items;
     }, []));
     function replaceName(n) {
-      const c = constants[n.str];
+      const c = constants2[n.str];
       if (c === void 0 || names[n.str] !== 1) return n;
       delete names[n.str];
       return c;
     }
     function canOptimize(e) {
-      return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants[c.str] !== void 0);
+      return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants2[c.str] !== void 0);
     }
   }
   function subtractNames(names, from) {
@@ -36235,7 +36235,7 @@ var logger = {
 };
 
 // src/archive/store.ts
-import { deflateRawSync, inflateRawSync } from "zlib";
+import { inflateRawSync } from "zlib";
 
 // src/db/store.ts
 import { existsSync as existsSync2, statSync as fsStatSync } from "fs";
@@ -36306,7 +36306,7 @@ function getProjectTranscriptDir(projectDir) {
 }
 
 // src/db/schema.ts
-var SCHEMA_VERSION = 5;
+var SCHEMA_VERSION = 6;
 var CHUNKS_UNIQUE_KEY = "UNIQUE(session_id, project_dir, line_number, part)";
 function chunksTableSql(name) {
   return `CREATE TABLE IF NOT EXISTS ${name} (
@@ -36326,7 +36326,7 @@ function chunksTableSql(name) {
     ${CHUNKS_UNIQUE_KEY}
   );`;
 }
-var CREATE_TABLES = `
+var SCHEMA_5_TABLES = `
   CREATE TABLE IF NOT EXISTS metadata (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -36378,24 +36378,6 @@ var CREATE_TABLES = `
     updated_at TEXT NOT NULL
   );
 `;
-var KEEP_PARTIAL_EXCERPTS = "keep_partial_excerpts";
-var KEEP_PARTIAL_EXCERPTS_TRIGGER = `
-  CREATE TRIGGER IF NOT EXISTS ${KEEP_PARTIAL_EXCERPTS} BEFORE DELETE ON chunks
-  WHEN OLD.content_text IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM transcript_files f WHERE f.session_id = OLD.session_id AND f.project_dir = OLD.project_dir)
-  BEGIN
-    SELECT RAISE(ABORT, 'souvenir: the excerpts of a partial session are the only copy of it and are never deleted (only souvenir_projects clean, confirmed, removes a project)');
-  END;`;
-var CREATE_INDEXES = `
-  CREATE INDEX IF NOT EXISTS idx_chunks_session ON chunks(session_id);
-  CREATE INDEX IF NOT EXISTS idx_chunks_project ON chunks(project_dir);
-  CREATE INDEX IF NOT EXISTS idx_chunks_role ON chunks(role);
-  CREATE INDEX IF NOT EXISTS idx_chunks_timestamp ON chunks(timestamp);
-  CREATE INDEX IF NOT EXISTS idx_tfiles_session ON transcript_files(session_id);
-  CREATE INDEX IF NOT EXISTS idx_tfiles_project ON transcript_files(project_dir);
-  CREATE INDEX IF NOT EXISTS idx_tattach_session ON transcript_attachments(session_id);
-  ${KEEP_PARTIAL_EXCERPTS_TRIGGER}
-`;
 var LEGACY_VEC_TABLE = "vec_chunks";
 var CHUNK_VECTORS = "chunk_vectors";
 function createChunkVectorsTable(dimensions) {
@@ -36410,6 +36392,159 @@ function createChunkVectorsTable(dimensions) {
     embedding float[${dimensions}] distance_metric=cosine
   );`;
 }
+var OLD_LINES = "old_transcript_lines";
+var OLD_ATTACHMENTS = "old_transcript_attachments";
+var OLD_CHUNKS = "old_chunks";
+var KEEP_PARTIAL_EXCERPTS = "keep_partial_excerpts";
+var OLD_KEEP_PARTIAL_EXCERPTS = "keep_partial_excerpts_old";
+var KEPT = "souvenir: the excerpts of a partial session are the only copy of it and are never deleted (only souvenir_projects clean, confirmed, removes a project)";
+var KEEP_PARTIAL_EXCERPTS_TRIGGER = `
+  CREATE TRIGGER IF NOT EXISTS ${KEEP_PARTIAL_EXCERPTS} BEFORE DELETE ON excerpts
+  WHEN OLD.content_text IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM index_sessions s JOIN archive_files f ON f.session_id = s.session_id AND f.project_dir = s.project_dir WHERE s.id = OLD.session)
+  BEGIN
+    SELECT RAISE(ABORT, '${KEPT}');
+  END;`;
+var OLD_KEEP_PARTIAL_TRIGGER = `
+  CREATE TRIGGER IF NOT EXISTS ${OLD_KEEP_PARTIAL_EXCERPTS} BEFORE DELETE ON ${OLD_CHUNKS}
+  WHEN OLD.content_text IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM archive_files f WHERE f.session_id = OLD.session_id AND f.project_dir = OLD.project_dir)
+    AND NOT EXISTS (SELECT 1 FROM excerpts e WHERE e.chunk_id = OLD.chunk_id AND e.content_text = OLD.content_text)
+  BEGIN
+    SELECT RAISE(ABORT, '${KEPT}');
+  END;`;
+var COMPACT_TABLES = `
+  CREATE TABLE IF NOT EXISTS metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS index_state (
+    file_path TEXT PRIMARY KEY,
+    file_size INTEGER NOT NULL,
+    last_line INTEGER NOT NULL,
+    indexed_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS archive_files (
+    file_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_key TEXT NOT NULL UNIQUE,
+    project_dir TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    parent_session_id TEXT,
+    archived_bytes INTEGER NOT NULL DEFAULT 0,
+    line_count INTEGER NOT NULL DEFAULT 0,
+    entry_count INTEGER NOT NULL DEFAULT 0,
+    first_timestamp TEXT,
+    last_timestamp TEXT,
+    first_prompt TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    custom_title TEXT NOT NULL DEFAULT '',
+    git_branch TEXT NOT NULL DEFAULT '',
+    project_path TEXT NOT NULL DEFAULT '',
+    source_gone_at TEXT,
+    error TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_afiles_session ON archive_files(session_id);
+  CREATE INDEX IF NOT EXISTS idx_afiles_project ON archive_files(project_dir);
+
+  CREATE TABLE IF NOT EXISTS archive_blocks (
+    file_id INTEGER NOT NULL,
+    first_line INTEGER NOT NULL,
+    last_line INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (file_id, first_line)
+  );
+
+  CREATE TABLE IF NOT EXISTS archive_blobs (
+    blob_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hash BLOB NOT NULL UNIQUE,
+    size INTEGER NOT NULL,
+    packed INTEGER NOT NULL,
+    data BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS archive_blob_refs (
+    file_id INTEGER NOT NULL,
+    blob_id INTEGER NOT NULL,
+    PRIMARY KEY (file_id, blob_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS idx_blob_refs_blob ON archive_blob_refs(blob_id);
+
+  CREATE TABLE IF NOT EXISTS archive_attachments (
+    file_key TEXT PRIMARY KEY,
+    project_dir TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime_ms REAL NOT NULL,
+    blob_id INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_aattach_session ON archive_attachments(session_id);
+  CREATE INDEX IF NOT EXISTS idx_aattach_blob ON archive_attachments(blob_id);
+
+  CREATE TABLE IF NOT EXISTS index_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    project_dir TEXT NOT NULL,
+    UNIQUE (session_id, project_dir)
+  );
+  CREATE INDEX IF NOT EXISTS idx_isessions_project ON index_sessions(project_dir);
+
+  CREATE TABLE IF NOT EXISTS excerpts (
+    chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session INTEGER NOT NULL,
+    entry_uuid TEXT,
+    role TEXT,
+    content_text TEXT,
+    timestamp TEXT,
+    line_number INTEGER,
+    part INTEGER NOT NULL DEFAULT 0,
+    end_line INTEGER,
+    text_start INTEGER,
+    text_end INTEGER,
+    text_format INTEGER,
+    UNIQUE (session, line_number, part)
+  );
+  ${KEEP_PARTIAL_EXCERPTS_TRIGGER}
+`;
+function chunkViewsSql(withOld) {
+  const columns = ["entry_uuid", "role", "content_text", "timestamp", "line_number", "part", "end_line", "text_start", "text_end", "text_format"];
+  return `
+    DROP VIEW IF EXISTS chunk_rows;
+    CREATE VIEW chunk_rows AS
+      SELECT e.chunk_id, s.session_id, s.project_dir, ${columns.map((c) => `e.${c}`).join(", ")}
+      FROM excerpts e JOIN index_sessions s ON s.id = e.session
+      ${withOld ? `UNION ALL SELECT chunk_id, session_id, project_dir, ${columns.join(", ")} FROM ${OLD_CHUNKS}` : ""};
+    DROP VIEW IF EXISTS chunk_sessions;
+    CREATE VIEW chunk_sessions AS
+      SELECT s.session_id, s.project_dir FROM index_sessions s WHERE EXISTS (SELECT 1 FROM excerpts e WHERE e.session = s.id)
+      ${withOld ? `OR EXISTS (SELECT 1 FROM ${OLD_CHUNKS} c WHERE c.session_id = s.session_id AND c.project_dir = s.project_dir)` : ""};`;
+}
+function attachmentViewSql(withOld) {
+  const columns = "file_key, project_dir, session_id, size, mtime_ms";
+  return `
+    DROP VIEW IF EXISTS attachment_rows;
+    CREATE VIEW attachment_rows AS SELECT ${columns} FROM archive_attachments
+      ${withOld ? `UNION ALL SELECT ${columns} FROM ${OLD_ATTACHMENTS}` : ""};`;
+}
+var EXCERPT_VECTORS = "excerpt_vectors";
+function createExcerptVectorsTable(dimensions) {
+  return `CREATE VIRTUAL TABLE ${EXCERPT_VECTORS} USING vec0 (
+    chunk_id INTEGER PRIMARY KEY,
+    project_dir TEXT PARTITION KEY,
+    session INTEGER,
+    has_user BOOLEAN,
+    has_assistant BOOLEAN,
+    ts INTEGER,
+    embedding int8[${dimensions}] distance_metric=cosine
+  );`;
+}
+
+// src/archive/blocks.ts
+import { createHash } from "crypto";
+import { brotliCompressSync, brotliDecompressSync, constants } from "zlib";
 
 // src/db/sqlite.ts
 import { createRequire } from "module";
@@ -36455,8 +36590,8 @@ function openDatabase(dbPath, label) {
   logger.info(`Opening ${label} database at ${dbPath}`);
   const db = new DatabaseSync(dbPath, { allowExtension: true });
   db.loadExtension(sqliteVecPath());
-  db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA busy_timeout = 5000");
+  db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA journal_size_limit = 67108864");
   const { auto_vacuum: autoVacuum } = db.prepare("PRAGMA auto_vacuum").get();
   if (autoVacuum !== 2) {
@@ -36466,15 +36601,22 @@ function openDatabase(dbPath, label) {
   }
   return db;
 }
-function inTransaction(db, fn, mode = "DEFERRED") {
-  db.exec(`BEGIN ${mode}`);
+function inTransaction(db, fn, mode = "write") {
+  db.exec(mode === "write" ? "BEGIN IMMEDIATE" : "BEGIN");
   try {
     const result = fn();
     db.exec("COMMIT");
     return result;
   } catch (err) {
-    db.exec("ROLLBACK");
+    rollback(db);
     throw err;
+  }
+}
+function rollback(db) {
+  try {
+    db.exec("ROLLBACK");
+  } catch (err) {
+    if (!(err instanceof Error && /no transaction is active/i.test(err.message))) throw err;
   }
 }
 function getRow(db, sql, ...params) {
@@ -36495,6 +36637,220 @@ function* iterateRows(db, sql, ...params) {
 }
 function vectorBlob(vector) {
   return new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
+}
+
+// src/archive/blocks.ts
+var BLOCK_FORMAT = 1;
+var PREFIX_BYTES = 5;
+var BLOCK_BYTES = 256 * 1024;
+var MAX_OPEN_BLOCKS = 32;
+var HASH_BYTES = 16;
+var BASE64_TEXT = /[A-Za-z0-9+/]{1024,}={0,2}/g;
+function brotli(data, quality) {
+  return brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: quality, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } });
+}
+function prepareBlob(content) {
+  const hash2 = createHash("sha256").update(content).digest().subarray(0, HASH_BYTES);
+  const compressed = brotli(content, 4);
+  const packed = compressed.length < content.length * 0.97;
+  return { hash: hash2, size: content.length, packed, data: packed ? compressed : content };
+}
+var BlockBuilder = class {
+  constructor(firstLine) {
+    this.firstLine = firstLine;
+  }
+  firstLine;
+  header = [];
+  body = [];
+  bodyBytes = 0;
+  lines = 0;
+  get size() {
+    return this.header.length + this.bodyBytes;
+  }
+  number(value) {
+    while (value > 127) {
+      this.header.push(value & 127 | 128);
+      value = Math.floor(value / 128);
+    }
+    this.header.push(value);
+  }
+  add(line, images) {
+    const kept = [];
+    const gaps = [];
+    let at = 0;
+    for (const image of images) {
+      kept.push(line.subarray(at, image.start));
+      gaps.push(image.start - at);
+      at = image.start + image.length;
+    }
+    kept.push(line.subarray(at));
+    const bytes = kept.reduce((sum, part) => sum + part.length, 0);
+    this.number(bytes);
+    this.number(images.length);
+    images.forEach((image, i) => {
+      this.number(gaps[i]);
+      this.header.push(...image.hash);
+    });
+    this.body.push(...kept);
+    this.bodyBytes += bytes;
+    this.lines++;
+  }
+  build() {
+    const data = packBlock([Buffer.from(this.header)], this.body);
+    return { firstLine: this.firstLine, lastLine: this.firstLine + this.lines - 1, size: this.size, data };
+  }
+};
+function packBlock(headers, bodies) {
+  const prefix = Buffer.alloc(PREFIX_BYTES);
+  prefix.writeUInt8(BLOCK_FORMAT, 0);
+  prefix.writeUInt32LE(headers.reduce((sum, h) => sum + h.length, 0), 1);
+  return brotli(Buffer.concat([prefix, ...headers, ...bodies]), 5);
+}
+function unpackBlock(data) {
+  const content = brotliDecompressSync(data);
+  if (content[0] !== BLOCK_FORMAT) {
+    throw new Error(`souvenir: archive block of format ${content[0]}, written by a newer souvenir (restart Claude Code)`);
+  }
+  const bodyAt = PREFIX_BYTES + content.readUInt32LE(1);
+  return { header: content.subarray(PREFIX_BYTES, bodyAt), body: content.subarray(bodyAt) };
+}
+function prepareLines(firstLine, lines) {
+  const blobs = /* @__PURE__ */ new Map();
+  const blocks = [];
+  const known = /* @__PURE__ */ new Map();
+  let builder = null;
+  lines.forEach((line, i) => {
+    builder ??= new BlockBuilder(firstLine + i);
+    const images = [];
+    for (const match of line.toString("latin1").matchAll(BASE64_TEXT)) {
+      const text2 = match[0];
+      if (text2.length % 4 !== 0) continue;
+      let hash2 = known.get(text2);
+      if (!hash2) {
+        const content = Buffer.from(text2, "base64");
+        if (content.toString("base64") !== text2) continue;
+        const blob = prepareBlob(content);
+        hash2 = blob.hash;
+        known.set(text2, hash2);
+        blobs.set(hash2.toString("hex"), blob);
+      }
+      images.push({ start: match.index, length: text2.length, hash: hash2 });
+    }
+    builder.add(line, images);
+    if (builder.size >= BLOCK_BYTES) {
+      blocks.push(builder.build());
+      builder = null;
+    }
+  });
+  if (builder) blocks.push(builder.build());
+  return { blocks, blobs };
+}
+function storeBlob(db, blob) {
+  db.prepare("INSERT OR IGNORE INTO archive_blobs (hash, size, packed, data) VALUES (?, ?, ?, ?)").run(blob.hash, blob.size, blob.packed ? 1 : 0, blob.data);
+  return getRow(db, "SELECT blob_id FROM archive_blobs WHERE hash = ?", blob.hash).blob_id;
+}
+function unpackBlob(row) {
+  return row.packed ? brotliDecompressSync(row.data) : Buffer.from(row.data);
+}
+function readBlob(db, blobId) {
+  const row = getRow(db, "SELECT packed, data FROM archive_blobs WHERE blob_id = ?", blobId);
+  if (!row) throw new Error(`souvenir: archived content ${blobId} is missing from the database`);
+  return unpackBlob(row);
+}
+function releaseBlobs(db, blobIds) {
+  const remove = db.prepare(`DELETE FROM archive_blobs WHERE blob_id = ?
+    AND NOT EXISTS (SELECT 1 FROM archive_blob_refs r WHERE r.blob_id = archive_blobs.blob_id)
+    AND NOT EXISTS (SELECT 1 FROM archive_attachments a WHERE a.blob_id = archive_blobs.blob_id)`);
+  for (const id of blobIds) remove.run(id);
+}
+function writeLines(db, fileId, prepared) {
+  const addRef = db.prepare("INSERT OR IGNORE INTO archive_blob_refs (file_id, blob_id) VALUES (?, ?)");
+  for (const blob of prepared.blobs.values()) addRef.run(fileId, storeBlob(db, blob));
+  const addBlock = db.prepare("INSERT INTO archive_blocks (file_id, first_line, last_line, size, data) VALUES (?, ?, ?, ?, ?)");
+  for (const block of prepared.blocks) addBlock.run(fileId, block.firstLine, block.lastLine, block.size, block.data);
+}
+function appendLines(db, fileId, prepared) {
+  if (prepared.blocks[0]?.size >= BLOCK_BYTES) joinOpenBlocks(db, fileId, true);
+  writeLines(db, fileId, prepared);
+  joinOpenBlocks(db, fileId, false);
+}
+function joinOpenBlocks(db, fileId, fullBlockNext) {
+  const last = allRows(
+    db,
+    "SELECT first_line, last_line, size FROM archive_blocks WHERE file_id = ? ORDER BY first_line DESC LIMIT ?",
+    fileId,
+    MAX_OPEN_BLOCKS
+  );
+  const open2 = [];
+  let size = 0;
+  for (const block of last) {
+    if (block.size >= BLOCK_BYTES || open2.length > 0 && open2[0].first_line !== block.last_line + 1) break;
+    open2.unshift(block);
+    size += block.size;
+    if (size >= BLOCK_BYTES) break;
+  }
+  if (open2.length < 2 || !fullBlockNext && size < BLOCK_BYTES && open2.length < MAX_OPEN_BLOCKS) return;
+  const read = db.prepare("SELECT data FROM archive_blocks WHERE file_id = ? AND first_line = ?");
+  const parts = open2.map((b) => unpackBlock(read.get(fileId, b.first_line).data));
+  const data = packBlock(parts.map((p) => p.header), parts.map((p) => p.body));
+  const { first_line: first } = open2[0];
+  const { last_line: end } = open2[open2.length - 1];
+  db.prepare("DELETE FROM archive_blocks WHERE file_id = ? AND first_line BETWEEN ? AND ?").run(fileId, first, end);
+  db.prepare("INSERT INTO archive_blocks (file_id, first_line, last_line, size, data) VALUES (?, ?, ?, ?, ?)").run(fileId, first, end, size, data);
+}
+function readBlockLines(db, fileId, fromLine) {
+  const row = getRow(
+    db,
+    "SELECT first_line, last_line, data FROM archive_blocks WHERE file_id = ? AND first_line <= ? ORDER BY first_line DESC LIMIT 1",
+    fileId,
+    fromLine
+  );
+  if (!row || row.last_line < fromLine) return null;
+  const { header: header2, body } = unpackBlock(row.data);
+  let at = 0;
+  const number4 = () => {
+    let value = 0;
+    for (let factor = 1; ; factor *= 128) {
+      const byte = header2[at++];
+      value += (byte & 127) * factor;
+      if (byte < 128) return value;
+    }
+  };
+  const findBlob = db.prepare("SELECT packed, data FROM archive_blobs WHERE hash = ?");
+  const lines = [];
+  let start = 0;
+  for (let lineNumber = row.first_line; lineNumber <= row.last_line; lineNumber++) {
+    const from = start;
+    const to = start += number4();
+    const images = Array.from({ length: number4() }, () => {
+      const gap = number4();
+      const hash2 = header2.subarray(at, at += HASH_BYTES);
+      return { gap, hash: hash2 };
+    });
+    if (lineNumber < fromLine) continue;
+    lines.push({
+      lineNumber,
+      line: () => {
+        if (images.length === 0) return body.subarray(from, to);
+        const parts = [];
+        let next = from;
+        for (const { gap, hash: hash2 } of images) {
+          const blob = findBlob.get(hash2);
+          if (!blob) throw new Error(`souvenir: an image of archived line ${lineNumber} is missing from the database`);
+          parts.push(body.subarray(next, next += gap), Buffer.from(unpackBlob(blob).toString("base64"), "latin1"));
+        }
+        parts.push(body.subarray(next, to));
+        return Buffer.concat(parts);
+      }
+    });
+  }
+  return lines;
+}
+function deleteLines(db, fileId) {
+  const blobs = allRows(db, "SELECT blob_id FROM archive_blob_refs WHERE file_id = ?", fileId);
+  db.prepare("DELETE FROM archive_blob_refs WHERE file_id = ?").run(fileId);
+  db.prepare("DELETE FROM archive_blocks WHERE file_id = ?").run(fileId);
+  releaseBlobs(db, blobs.map((b) => b.blob_id));
 }
 
 // src/embedding/models.ts
@@ -36671,6 +37027,85 @@ function vectorTableDimensions(db, table) {
   return Number(match[1]);
 }
 
+// src/db/vectors.ts
+function quantize(vector) {
+  let max = 0;
+  for (const x of vector) max = Math.max(max, Math.abs(x));
+  const scaled = new Int8Array(vector.length);
+  if (max > 0) for (let i = 0; i < vector.length; i++) scaled[i] = Math.round(vector[i] / max * 127);
+  return new Uint8Array(scaled.buffer);
+}
+function timestampMs(timestamp) {
+  const ms = timestamp ? Date.parse(timestamp) : NaN;
+  return Number.isFinite(ms) ? ms : -1;
+}
+function dateFilterMs(date5) {
+  const ms = Date.parse(/T[\d:.]+$/.test(date5) ? `${date5}Z` : date5);
+  if (!Number.isFinite(ms)) throw new Error(`"${date5}" is not a date (expected ISO, e.g. 2026-01-31 or 2026-01-31T14:00:00Z)`);
+  return ms;
+}
+
+// src/db/compact.ts
+var BATCH_BYTES = 4 * 1024 * 1024;
+var RECLAIM_BYTES = 64 * 1024 * 1024;
+var GUARD = "souvenir was updated: restart Claude Code to use it in this session";
+var GUARDED_NAMES = ["transcript_files", "transcript_lines", "transcript_attachments", "chunks"];
+function hasOldTables(db) {
+  return tableExists(db, "chunks");
+}
+function guardOldNames(db) {
+  for (const name of GUARDED_NAMES) db.exec(`CREATE VIEW IF NOT EXISTS ${name} AS SELECT * FROM "${GUARD}"`);
+}
+function switchToCompactStorage(db) {
+  const switched = inTransaction(db, () => {
+    const old = tableExists(db, "chunks");
+    if (old) {
+      db.exec(`DROP TRIGGER IF EXISTS ${KEEP_PARTIAL_EXCERPTS}`);
+      db.exec(`ALTER TABLE transcript_lines RENAME TO ${OLD_LINES}`);
+      db.exec(`ALTER TABLE transcript_attachments RENAME TO ${OLD_ATTACHMENTS}`);
+      db.exec(`ALTER TABLE chunks RENAME TO ${OLD_CHUNKS}`);
+    }
+    db.exec(COMPACT_TABLES);
+    if (old) {
+      const columns = `file_key, project_dir, session_id, parent_session_id, archived_bytes, line_count, entry_count, first_timestamp,
+        last_timestamp, first_prompt, title, custom_title, git_branch, project_path, source_gone_at, error, updated_at`;
+      db.exec(`
+        INSERT INTO archive_files (${columns}) SELECT ${columns} FROM transcript_files;
+        DROP TABLE transcript_files;
+        INSERT OR IGNORE INTO index_sessions (session_id, project_dir) SELECT DISTINCT session_id, project_dir FROM ${OLD_CHUNKS};
+        INSERT INTO sqlite_sequence (name, seq) SELECT 'excerpts', COALESCE(MAX(chunk_id), 0) FROM ${OLD_CHUNKS};
+        ${OLD_KEEP_PARTIAL_TRIGGER}`);
+      if (tableExists(db, CHUNK_VECTORS)) db.exec(createExcerptVectorsTable(vectorTableDimensions(db, CHUNK_VECTORS)));
+      setViews(db);
+    } else if (!getRow(db, "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'chunk_rows'")) {
+      setViews(db);
+    }
+    guardOldNames(db);
+    return old;
+  });
+  if (switched) logger.info("Compact storage: old tables set aside, conversion goes on in the background");
+}
+function setViews(db) {
+  db.exec(chunkViewsSql(tableExists(db, OLD_CHUNKS)));
+  db.exec(attachmentViewSql(tableExists(db, OLD_ATTACHMENTS)));
+}
+function compactProgress(db) {
+  const count = (table) => tableExists(db, table) ? getRow(db, `SELECT COUNT(*) AS n FROM ${table}`).n : 0;
+  return inTransaction(db, () => {
+    const progress = { lines: count(OLD_LINES), attachments: count(OLD_ATTACHMENTS), chunks: count(OLD_CHUNKS), freeBytes: freeBytes(db) };
+    return isConverted(db) && progress.freeBytes < RECLAIM_BYTES ? null : progress;
+  }, "read");
+}
+function isConverted(db) {
+  return ![OLD_LINES, OLD_ATTACHMENTS, OLD_CHUNKS].some((table) => tableExists(db, table));
+}
+function pragma(db, name) {
+  return Object.values(getRow(db, `PRAGMA ${name}`))[0];
+}
+function freeBytes(db) {
+  return pragma(db, "freelist_count") * pragma(db, "page_size");
+}
+
 // src/db/store.ts
 var _db = null;
 var REBUILD_HINT = 'rebuild it with souvenir_index action="rebuild" project="all" (re-embeds every indexed chunk)';
@@ -36680,13 +37115,9 @@ function getDb() {
   if (_db) return _db;
   const db = openDatabase(getDbPath(), "transcripts");
   try {
-    db.exec(CREATE_TABLES);
-    migrateLegacyIdentity(db);
-    migrateLegacyVectors(db);
-    migrateChunksTable(db);
-    migrateIndexStateKeys(db);
+    if (hasOldTables(db)) upgradeToSchema5(db);
+    switchToCompactStorage(db);
     markIndexedBeforeUpgrade(db);
-    db.exec(CREATE_INDEXES);
     db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)").run(
       "schema_version",
       String(SCHEMA_VERSION)
@@ -36698,6 +37129,17 @@ function getDb() {
   _db = db;
   logger.info("Database initialized");
   return db;
+}
+function upgradeToSchema5(db) {
+  try {
+    db.exec(SCHEMA_5_TABLES);
+    migrateLegacyIdentity(db);
+    migrateLegacyVectors(db);
+    migrateChunksTable(db);
+    migrateIndexStateKeys(db);
+  } catch (err) {
+    if (hasOldTables(db)) throw err;
+  }
 }
 function legacyChunkSpeakers(role, contentText) {
   if (role === "turn") return { hasUser: 1n, hasAssistant: contentText.includes("\nASSISTANT: ") ? 1n : 0n };
@@ -36738,7 +37180,7 @@ function migrateLegacyVectors(db) {
     }
     db.exec(`DROP TABLE ${LEGACY_VEC_TABLE}`);
     return true;
-  }, "IMMEDIATE");
+  });
   if (!migrated) return;
   db.exec("PRAGMA incremental_vacuum");
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -36777,11 +37219,11 @@ function migrateChunksTable(db) {
       if (orphans > 0) logger.info(`Deleted ${orphans} vectors of chunks that no longer exist`);
     }
     return true;
-  }, "IMMEDIATE");
+  });
   if (!migrated) return;
   db.exec("PRAGMA incremental_vacuum");
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-  logger.info(`Chunks table migrated to schema ${SCHEMA_VERSION} in ${Date.now() - started} ms`);
+  logger.info(`Chunks table migrated to schema 5 in ${Date.now() - started} ms`);
 }
 function markIndexedBeforeUpgrade(db) {
   if (getRow(db, "SELECT 1 AS done FROM metadata WHERE key = ?", "indexed_markers_initialized")) return;
@@ -36791,7 +37233,7 @@ function markIndexedBeforeUpgrade(db) {
       SELECT ? || project_dir, ? FROM (
         SELECT DISTINCT substr(file_path, 1, instr(file_path, '/') - 1) AS project_dir FROM index_state WHERE instr(file_path, '/') > 1)`).run(INDEXED_KEY, (/* @__PURE__ */ new Date()).toISOString());
     db.prepare("INSERT INTO metadata (key, value) VALUES (?, ?)").run("indexed_markers_initialized", (/* @__PURE__ */ new Date()).toISOString());
-  }, "IMMEDIATE");
+  });
 }
 function migrateIndexStateKeys(db) {
   const rows = allRows(db, "SELECT file_path FROM index_state").filter((r) => isAbsolute2(r.file_path));
@@ -36813,23 +37255,35 @@ function prepareVectorIndex(identity, options = {}) {
   }
   inTransaction(db, () => {
     if (options.resetAll) {
-      if (tableExists(db, CHUNK_VECTORS)) db.exec(`DROP TABLE ${CHUNK_VECTORS}`);
-      db.exec("DELETE FROM chunks WHERE EXISTS (SELECT 1 FROM transcript_files f WHERE f.session_id = chunks.session_id AND f.project_dir = chunks.project_dir)");
+      for (const table of vectorTables(db)) db.exec(`DROP TABLE ${table}`);
+      db.exec(`DELETE FROM excerpts WHERE session IN (
+        SELECT s.id FROM index_sessions s JOIN archive_files f ON f.session_id = s.session_id AND f.project_dir = s.project_dir)`);
+      if (tableExists(db, OLD_CHUNKS)) {
+        db.exec(`DELETE FROM ${OLD_CHUNKS} WHERE EXISTS (
+          SELECT 1 FROM archive_files f WHERE f.session_id = ${OLD_CHUNKS}.session_id AND f.project_dir = ${OLD_CHUNKS}.project_dir)`);
+      }
       db.exec("DELETE FROM index_state");
       const markPending = db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)");
-      for (const { project_dir } of allRows(db, "SELECT DISTINCT project_dir FROM chunks")) {
+      for (const { project_dir } of allRows(db, "SELECT DISTINCT project_dir FROM chunk_sessions")) {
         markPending.run(PENDING_VECTORS_KEY + project_dir, (/* @__PURE__ */ new Date()).toISOString());
       }
       db.prepare("DELETE FROM metadata WHERE key LIKE ?").run(`${INDEXED_KEY}%`);
     }
-    if (!tableExists(db, CHUNK_VECTORS)) db.exec(createChunkVectorsTable(identity.dimensions));
+    if (!tableExists(db, EXCERPT_VECTORS)) db.exec(createExcerptVectorsTable(identity.dimensions));
     setStoredIdentity(db, identity);
   });
+}
+function vectorTables(db) {
+  return [EXCERPT_VECTORS, CHUNK_VECTORS].filter((table) => tableExists(db, table));
+}
+function indexSessionId(db, sessionId, projectDir) {
+  db.prepare("INSERT OR IGNORE INTO index_sessions (session_id, project_dir) VALUES (?, ?)").run(sessionId, projectDir);
+  return getRow(db, "SELECT id FROM index_sessions WHERE session_id = ? AND project_dir = ?", sessionId, projectDir).id;
 }
 function assertSearchable(identity) {
   const db = getDb();
   const stored = getStoredIdentity(db);
-  if (!stored || !tableExists(db, CHUNK_VECTORS)) {
+  if (!stored || !tableExists(db, EXCERPT_VECTORS)) {
     throw new IndexMismatchError('No semantic index found. Run souvenir_index with action="build" first to create the index.');
   }
   assertSameIdentity(stored, identity, "transcript", REBUILD_HINT);
@@ -36851,22 +37305,27 @@ function appendChunks(file2, expectedLastLine, lastLine, chunks, embeddings) {
     const inserted = insertChunkRows(db, chunks, embeddings);
     db.prepare("INSERT OR REPLACE INTO index_state (file_path, file_size, last_line, indexed_at) VALUES (?, ?, ?, ?)").run(file2.file_key, file2.archived_bytes, lastLine, (/* @__PURE__ */ new Date()).toISOString());
     return inserted;
-  }, "IMMEDIATE");
+  });
 }
 function insertChunkRows(db, chunks, embeddings) {
   if (chunks.length !== embeddings.length) {
     throw new Error(`Chunk count (${chunks.length}) doesn't match embedding count (${embeddings.length})`);
   }
   const insertChunk = db.prepare(`
-    INSERT OR IGNORE INTO chunks (session_id, project_dir, entry_uuid, role, timestamp, line_number, part, end_line, text_start, text_end, text_format)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR IGNORE INTO excerpts (session, entry_uuid, role, timestamp, line_number, part, end_line, text_start, text_end, text_format)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const old = tableExists(db, OLD_CHUNKS) ? db.prepare(`SELECT 1 FROM ${OLD_CHUNKS} WHERE session_id = ? AND project_dir = ? AND line_number = ? AND part = ?`) : null;
+  const sessions = /* @__PURE__ */ new Map();
   let inserted = 0;
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
+    if (old?.get(chunk.session_id, chunk.project_dir, chunk.line_number, chunk.part)) continue;
+    const key = `${chunk.project_dir}/${chunk.session_id}`;
+    const session = sessions.get(key) ?? indexSessionId(db, chunk.session_id, chunk.project_dir);
+    sessions.set(key, session);
     const result = insertChunk.run(
-      chunk.session_id,
-      chunk.project_dir,
+      session,
       chunk.entry_uuid || null,
       chunk.role,
       chunk.timestamp || null,
@@ -36885,12 +37344,14 @@ function insertChunkRows(db, chunks, embeddings) {
   return inserted;
 }
 function deleteChunkRows(db, chunkIds) {
-  if (tableExists(db, CHUNK_VECTORS)) {
-    const deleteVector = db.prepare(`DELETE FROM ${CHUNK_VECTORS} WHERE chunk_id = ?`);
+  for (const table of vectorTables(db)) {
+    const deleteVector = db.prepare(`DELETE FROM ${table} WHERE chunk_id = ?`);
     for (const id of chunkIds) deleteVector.run(BigInt(id));
   }
-  const deleteChunk = db.prepare("DELETE FROM chunks WHERE chunk_id = ?");
-  for (const id of chunkIds) deleteChunk.run(id);
+  for (const table of ["excerpts", OLD_CHUNKS].filter((t) => tableExists(db, t))) {
+    const deleteChunk = db.prepare(`DELETE FROM ${table} WHERE chunk_id = ?`);
+    for (const id of chunkIds) deleteChunk.run(id);
+  }
 }
 function replaceTranscriptChunks(file2, fromLine, toLine, chunks, embeddings) {
   const db = getDb();
@@ -36898,7 +37359,7 @@ function replaceTranscriptChunks(file2, fromLine, toLine, chunks, embeddings) {
     const old = allRows(
       db,
       `
-      SELECT chunk_id FROM chunks WHERE session_id = ? AND project_dir = ?
+      SELECT chunk_id FROM chunk_rows WHERE session_id = ? AND project_dir = ?
         AND (line_number BETWEEN ? AND ?${fromLine === 1 ? " OR line_number IS NULL" : ""})`,
       file2.session_id,
       file2.project_dir,
@@ -36907,14 +37368,14 @@ function replaceTranscriptChunks(file2, fromLine, toLine, chunks, embeddings) {
     );
     deleteChunkRows(db, old.map((r) => r.chunk_id));
     return insertChunkRows(db, chunks, embeddings);
-  }, "IMMEDIATE");
+  });
 }
 var OUTDATED = "(c.text_format IS NULL OR c.text_format <> ?)";
 function rangeNeedsReindex(file2, fromLine, toLine, format) {
   const row = getRow(
     getDb(),
     `
-    SELECT COALESCE(SUM(${OUTDATED}), 0) AS outdated, COALESCE(SUM(c.text_format = ?), 0) AS current FROM chunks c
+    SELECT COALESCE(SUM(${OUTDATED}), 0) AS outdated, COALESCE(SUM(c.text_format = ?), 0) AS current FROM chunk_rows c
     WHERE c.session_id = ? AND c.project_dir = ? AND (c.line_number BETWEEN ? AND ?${fromLine === 1 ? " OR c.line_number IS NULL" : ""})`,
     format,
     format,
@@ -36929,26 +37390,25 @@ function countOldChunks(format, projectDir) {
   return getRow(
     getDb(),
     `
-    SELECT COUNT(*) AS chunks, COUNT(DISTINCT c.session_id) AS transcripts FROM chunks c
+    SELECT COUNT(*) AS chunks, COUNT(DISTINCT c.session_id) AS transcripts FROM chunk_rows c
     WHERE ${OUTDATED} ${projectDir ? "AND c.project_dir = ?" : ""}
-      AND EXISTS (SELECT 1 FROM transcript_files f WHERE f.session_id = c.session_id AND f.project_dir = c.project_dir)`,
+      AND EXISTS (SELECT 1 FROM archive_files f WHERE f.session_id = c.session_id AND f.project_dir = c.project_dir)`,
     format,
     ...projectDir ? [projectDir] : []
   );
 }
 function insertVector(db, chunkId, chunk, hasUser, hasAssistant, embedding) {
   db.prepare(`
-    INSERT INTO ${CHUNK_VECTORS} (chunk_id, project_dir, session_id, role, has_user, has_assistant, timestamp, embedding)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO ${EXCERPT_VECTORS} (chunk_id, project_dir, session, has_user, has_assistant, ts, embedding)
+    VALUES (?, ?, ?, ?, ?, ?, vec_int8(?))
   `).run(
     chunkId,
     chunk.project_dir,
-    chunk.session_id,
-    chunk.role ?? "",
+    BigInt(indexSessionId(db, chunk.session_id, chunk.project_dir)),
     hasUser ? 1n : 0n,
     hasAssistant ? 1n : 0n,
-    chunk.timestamp ?? "",
-    vectorBlob(embedding)
+    BigInt(timestampMs(chunk.timestamp)),
+    quantize(embedding)
   );
 }
 function isProjectIndexed(projectDir) {
@@ -36960,7 +37420,7 @@ function markProjectIndexed(projectDir) {
 function getIndexProgress(projectDir) {
   return getRow(getDb(), `
     SELECT COALESCE(SUM(MIN(COALESCE(s.last_line, 0), f.line_count)), 0) AS indexedLines, COALESCE(SUM(f.line_count), 0) AS totalLines
-    FROM transcript_files f LEFT JOIN index_state s ON s.file_path = f.file_key
+    FROM archive_files f LEFT JOIN index_state s ON s.file_path = f.file_key
     WHERE f.project_dir = ?`, projectDir);
 }
 function hasPendingVectors(projectDir) {
@@ -36968,10 +37428,10 @@ function hasPendingVectors(projectDir) {
 }
 function getChunksWithoutVectors(projectDir, afterChunkId, limit) {
   const db = getDb();
-  const page = allRows(db, "SELECT * FROM chunks WHERE project_dir = ? AND chunk_id > ? ORDER BY chunk_id LIMIT ?", projectDir, afterChunkId, limit);
+  const page = allRows(db, "SELECT * FROM chunk_rows WHERE project_dir = ? AND chunk_id > ? ORDER BY chunk_id LIMIT ?", projectDir, afterChunkId, limit);
   if (page.length === 0) return { missing: [], lastChunkId: null };
-  const hasVector = db.prepare(`SELECT 1 FROM ${CHUNK_VECTORS} WHERE chunk_id = ?`);
-  return { missing: page.filter((c) => !hasVector.get(BigInt(c.chunk_id))), lastChunkId: page[page.length - 1].chunk_id };
+  const hasVector = vectorTables(db).map((table) => db.prepare(`SELECT 1 FROM ${table} WHERE chunk_id = ?`));
+  return { missing: page.filter((c) => !hasVector.some((s) => s.get(BigInt(c.chunk_id)))), lastChunkId: page[page.length - 1].chunk_id };
 }
 function insertVectors(chunks, embeddings) {
   const db = getDb();
@@ -36988,43 +37448,55 @@ function clearPendingVectors(projectDir) {
 function searchSemantic(identity, queryEmbedding, options = {}) {
   assertSearchable(identity);
   const db = getDb();
-  const filters = [];
-  const params = [vectorBlob(queryEmbedding), options.topK || 10];
-  if (options.projectDir) {
-    filters.push("project_dir = ?");
-    params.push(options.projectDir);
-  }
-  if (options.sessionId) {
-    filters.push("session_id = ?");
-    params.push(options.sessionId);
-  }
-  if (options.speaker === "user") filters.push("has_user = 1");
-  if (options.speaker === "assistant") filters.push("has_assistant = 1");
-  if (options.dateFrom || options.dateTo) filters.push("timestamp != ''");
-  if (options.dateFrom) {
-    filters.push("timestamp >= ?");
-    params.push(options.dateFrom);
-  }
-  if (options.dateTo) {
-    filters.push("timestamp <= ?");
-    params.push(options.dateTo);
-  }
-  return db.prepare(`
-    SELECT c.*, v.distance
-    FROM (
-      SELECT chunk_id, distance FROM ${CHUNK_VECTORS}
-      WHERE embedding MATCH ? AND k = ?${filters.map((f) => ` AND ${f}`).join("")}
-    ) v
-    JOIN chunks c ON c.chunk_id = v.chunk_id
-    ORDER BY v.distance
-  `).all(...params);
+  const topK = options.topK || 10;
+  const from = options.dateFrom ? dateFilterMs(options.dateFrom) : null;
+  const to = options.dateTo ? dateFilterMs(options.dateTo) : null;
+  return inTransaction(db, () => {
+    const nearest = /* @__PURE__ */ new Map();
+    const add = (rows) => {
+      for (const r of rows) if (!nearest.has(r.chunk_id)) nearest.set(r.chunk_id, r.distance);
+    };
+    const speakers = [
+      ...options.speaker === "user" ? ["has_user = 1"] : [],
+      ...options.speaker === "assistant" ? ["has_assistant = 1"] : []
+    ];
+    const search = (table, vector, blob, filters, fixed) => add(allRows(
+      db,
+      `
+      SELECT chunk_id, distance FROM ${table}
+      WHERE embedding MATCH ${vector} AND k = ?${[...filters.map(([sql]) => sql), ...fixed].map((f) => ` AND ${f}`).join("")}`,
+      blob,
+      topK,
+      ...filters.map(([, value]) => value)
+    ));
+    const project = options.projectDir ? [["project_dir = ?", options.projectDir]] : [];
+    const dates = from === null && to === null ? [] : [["ts >= ?", BigInt(Math.max(0, from ?? 0))], ...to === null ? [] : [["ts <= ?", BigInt(to)]]];
+    const sessions = options.sessionId ? allRows(db, "SELECT id FROM index_sessions WHERE session_id = ?", options.sessionId).map((s) => [["session = ?", BigInt(s.id)]]) : [[]];
+    for (const session of sessions) {
+      search(EXCERPT_VECTORS, "vec_int8(?)", quantize(queryEmbedding), [...project, ...session, ...dates], speakers);
+    }
+    if (tableExists(db, CHUNK_VECTORS)) {
+      const iso = (ms) => new Date(ms).toISOString();
+      search(CHUNK_VECTORS, "?", vectorBlob(queryEmbedding), [
+        ...project,
+        ...options.sessionId ? [["session_id = ?", options.sessionId]] : [],
+        ...dates.length > 0 ? [["timestamp >= ?", iso(Math.max(0, from ?? 0))]] : [],
+        ...to === null ? [] : [["timestamp <= ?", iso(to)]]
+      ], speakers);
+    }
+    const row = db.prepare("SELECT * FROM chunk_rows WHERE chunk_id = ?");
+    return [...nearest].sort((x, y) => x[1] - y[1]).slice(0, topK).flatMap(([id, distance]) => {
+      const chunk = row.get(id);
+      return chunk ? [{ ...chunk, distance }] : [];
+    });
+  }, "read");
 }
 function getSessionChunks(projectDir, sessionId) {
-  return allRows(getDb(), "SELECT * FROM chunks WHERE project_dir = ? AND session_id = ? AND content_text IS NOT NULL ORDER BY line_number, part", projectDir, sessionId);
+  return allRows(getDb(), "SELECT * FROM chunk_rows WHERE project_dir = ? AND session_id = ? AND content_text IS NOT NULL ORDER BY line_number, part", projectDir, sessionId);
 }
 function iteratePartialSessionChunks(projectDir, likePattern) {
-  const archived = "session_id NOT IN (SELECT session_id FROM transcript_files WHERE project_dir = ?) AND content_text IS NOT NULL";
-  return likePattern === null ? iterateRows(getDb(), `SELECT * FROM chunks WHERE project_dir = ? AND ${archived}`, projectDir, projectDir) : iterateRows(getDb(), `SELECT * FROM chunks WHERE project_dir = ? AND ${archived} AND content_text LIKE ? ESCAPE '\\'`, projectDir, projectDir, likePattern);
+  const archived = "session_id NOT IN (SELECT session_id FROM archive_files WHERE project_dir = ?) AND content_text IS NOT NULL";
+  return likePattern === null ? iterateRows(getDb(), `SELECT * FROM chunk_rows WHERE project_dir = ? AND ${archived}`, projectDir, projectDir) : iterateRows(getDb(), `SELECT * FROM chunk_rows WHERE project_dir = ? AND ${archived} AND content_text LIKE ? ESCAPE '\\'`, projectDir, projectDir, likePattern);
 }
 function getIndexState(fileKey) {
   const db = getDb();
@@ -37039,7 +37511,7 @@ function getIndexStatus(projectDir) {
   const params = projectDir ? [projectDir] : [];
   const chunkStats = db.prepare(`
     SELECT project_dir, COUNT(*) as chunk_count
-    FROM chunks ${projectFilter}
+    FROM chunk_rows ${projectFilter}
     GROUP BY project_dir
   `).all(...params);
   const fileStats = db.prepare(`
@@ -37070,10 +37542,10 @@ function escapeLike(value) {
 function removeCaseDuplicateArchives(onDisk) {
   const db = getDb();
   const pairs = allRows(db, `
-    SELECT d.file_key AS drop_key, d.project_dir AS drop_dir, d.session_id AS drop_session, d.line_count AS drop_lines, d.archived_bytes AS drop_bytes,
+    SELECT d.file_id AS drop_id, d.file_key AS drop_key, d.project_dir AS drop_dir, d.session_id AS drop_session, d.line_count AS drop_lines, d.archived_bytes AS drop_bytes,
            k.file_key AS keep_key, k.project_dir AS keep_dir, k.line_count AS keep_lines, k.archived_bytes AS keep_bytes
-    FROM transcript_files d JOIN transcript_files k ON lower(d.file_key) = lower(k.file_key) AND d.file_key <> k.file_key
-    WHERE lower(d.file_key) IN (SELECT lower(file_key) FROM transcript_files GROUP BY lower(file_key) HAVING COUNT(*) > 1)`);
+    FROM archive_files d JOIN archive_files k ON lower(d.file_key) = lower(k.file_key) AND d.file_key <> k.file_key
+    WHERE lower(d.file_key) IN (SELECT lower(file_key) FROM archive_files GROUP BY lower(file_key) HAVING COUNT(*) > 1)`);
   let transcripts = 0;
   for (const p of pairs) {
     if (onDisk.has(p.drop_dir) || !onDisk.has(p.keep_dir)) continue;
@@ -37082,24 +37554,23 @@ function removeCaseDuplicateArchives(onDisk) {
       continue;
     }
     inTransaction(db, () => {
-      const chunkIds = allRows(db, "SELECT chunk_id FROM chunks WHERE session_id = ? AND project_dir = ?", p.drop_session, p.drop_dir);
+      const chunkIds = allRows(db, "SELECT chunk_id FROM chunk_rows WHERE session_id = ? AND project_dir = ?", p.drop_session, p.drop_dir);
       deleteChunkRows(db, chunkIds.map((r) => r.chunk_id));
       db.prepare("DELETE FROM index_state WHERE file_path = ?").run(p.drop_key);
       if (chunkIds.length > 0) db.prepare("DELETE FROM index_state WHERE file_path = ?").run(p.keep_key);
-      db.prepare("DELETE FROM transcript_lines WHERE file_key = ?").run(p.drop_key);
-      db.prepare("DELETE FROM transcript_files WHERE file_key = ?").run(p.drop_key);
+      deleteArchivedLines(db, p.drop_id, p.drop_key);
+      db.prepare("DELETE FROM archive_files WHERE file_id = ?").run(p.drop_id);
     });
     transcripts++;
   }
   const attachments = allRows(db, `
     SELECT d.file_key AS drop_key, d.project_dir AS drop_dir, k.project_dir AS keep_dir
-    FROM transcript_attachments d JOIN transcript_attachments k
+    FROM attachment_rows d JOIN attachment_rows k
       ON lower(d.file_key) = lower(k.file_key) AND d.file_key <> k.file_key AND k.size >= d.size
-    WHERE lower(d.file_key) IN (SELECT lower(file_key) FROM transcript_attachments GROUP BY lower(file_key) HAVING COUNT(*) > 1)`).filter((a) => !onDisk.has(a.drop_dir) && onDisk.has(a.keep_dir));
+    WHERE lower(d.file_key) IN (SELECT lower(file_key) FROM attachment_rows GROUP BY lower(file_key) HAVING COUNT(*) > 1)`).filter((a) => !onDisk.has(a.drop_dir) && onDisk.has(a.keep_dir));
   if (attachments.length > 0) {
     inTransaction(db, () => {
-      const remove = db.prepare("DELETE FROM transcript_attachments WHERE file_key = ?");
-      for (const a of attachments) remove.run(a.drop_key);
+      deleteAttachments(db, "file_key", attachments.map((a) => a.drop_key));
     });
   }
   if (transcripts > 0 || attachments.length > 0) {
@@ -37108,19 +37579,34 @@ function removeCaseDuplicateArchives(onDisk) {
   }
   return { transcripts, attachments: attachments.length };
 }
+function deleteArchivedLines(db, fileId, fileKey) {
+  if (tableExists(db, OLD_LINES)) db.prepare(`DELETE FROM ${OLD_LINES} WHERE file_key = ?`).run(fileKey);
+  deleteLines(db, fileId);
+}
+function deleteAttachments(db, column, values) {
+  for (const value of values) {
+    if (tableExists(db, OLD_ATTACHMENTS)) db.prepare(`DELETE FROM ${OLD_ATTACHMENTS} WHERE ${column} = ?`).run(value);
+    const blobs = allRows(db, `SELECT blob_id FROM archive_attachments WHERE ${column} = ?`, value);
+    db.prepare(`DELETE FROM archive_attachments WHERE ${column} = ?`).run(value);
+    releaseBlobs(db, blobs.map((b) => b.blob_id));
+  }
+}
 function deleteProject(projectDir) {
   const db = getDb();
   inTransaction(db, () => {
-    const chunkIds = allRows(db, "SELECT chunk_id FROM chunks WHERE project_dir = ?", projectDir);
+    const chunkIds = allRows(db, "SELECT chunk_id FROM chunk_rows WHERE project_dir = ?", projectDir);
     db.exec(`DROP TRIGGER IF EXISTS ${KEEP_PARTIAL_EXCERPTS}`);
+    db.exec(`DROP TRIGGER IF EXISTS ${OLD_KEEP_PARTIAL_EXCERPTS}`);
     deleteChunkRows(db, chunkIds.map((r) => r.chunk_id));
     db.exec(KEEP_PARTIAL_EXCERPTS_TRIGGER);
-    db.prepare("DELETE FROM index_state WHERE file_path IN (SELECT file_key FROM transcript_files WHERE project_dir = ?)").run(projectDir);
-    db.prepare("DELETE FROM transcript_lines WHERE file_key IN (SELECT file_key FROM transcript_files WHERE project_dir = ?)").run(projectDir);
-    db.prepare("DELETE FROM transcript_files WHERE project_dir = ?").run(projectDir);
-    db.prepare("DELETE FROM transcript_attachments WHERE project_dir = ?").run(projectDir);
+    if (tableExists(db, OLD_CHUNKS)) db.exec(OLD_KEEP_PARTIAL_TRIGGER);
+    db.prepare("DELETE FROM index_sessions WHERE project_dir = ?").run(projectDir);
+    db.prepare("DELETE FROM index_state WHERE file_path IN (SELECT file_key FROM archive_files WHERE project_dir = ?)").run(projectDir);
+    for (const file2 of allRows(db, "SELECT * FROM archive_files WHERE project_dir = ?", projectDir)) deleteArchivedLines(db, file2.file_id, file2.file_key);
+    db.prepare("DELETE FROM archive_files WHERE project_dir = ?").run(projectDir);
+    deleteAttachments(db, "project_dir", [projectDir]);
     db.prepare("DELETE FROM metadata WHERE key IN (?, ?)").run(PENDING_VECTORS_KEY + projectDir, INDEXED_KEY + projectDir);
-  }, "IMMEDIATE");
+  });
   incrementalVacuum();
 }
 function incrementalVacuum() {
@@ -37140,7 +37626,7 @@ function getProjectChunkCount(projectDir) {
     const dbPath = getDbPath();
     if (!existsSync2(dbPath)) return 0;
     const db = getDb();
-    const row = db.prepare("SELECT COUNT(*) as cnt FROM chunks WHERE project_dir = ?").get(projectDir);
+    const row = db.prepare("SELECT COUNT(*) as cnt FROM chunk_rows WHERE project_dir = ?").get(projectDir);
     return row?.cnt ?? 0;
   } catch {
     return 0;
@@ -37148,45 +37634,79 @@ function getProjectChunkCount(projectDir) {
 }
 
 // src/archive/store.ts
-function compress(text2) {
-  return deflateRawSync(typeof text2 === "string" ? Buffer.from(text2, "utf8") : text2);
-}
-function decompress(data) {
-  return inflateRawSync(data);
+var OLD_LINES_PER_READ = 200;
+function oldRows(db, table, sql, ...params) {
+  if (!tableExists(db, table)) return [];
+  try {
+    return allRows(db, sql, ...params);
+  } catch (err) {
+    if (!tableExists(db, table)) return [];
+    throw err;
+  }
 }
 function getArchivedFile(fileKey) {
-  return getRow(getDb(), "SELECT * FROM transcript_files WHERE file_key = ?", fileKey);
+  return getRow(getDb(), "SELECT * FROM archive_files WHERE file_key = ?", fileKey);
 }
 function getArchivedFiles(projectDir) {
-  return allRows(getDb(), "SELECT * FROM transcript_files WHERE project_dir = ?", projectDir);
+  return allRows(getDb(), "SELECT * FROM archive_files WHERE project_dir = ?", projectDir);
 }
 function findArchivedFiles(sessionId, projectDir) {
-  return projectDir ? allRows(getDb(), "SELECT * FROM transcript_files WHERE session_id = ? AND project_dir = ? ORDER BY parent_session_id IS NOT NULL", sessionId, projectDir) : allRows(getDb(), "SELECT * FROM transcript_files WHERE session_id = ? ORDER BY parent_session_id IS NOT NULL", sessionId);
+  return projectDir ? allRows(getDb(), "SELECT * FROM archive_files WHERE session_id = ? AND project_dir = ? ORDER BY parent_session_id IS NOT NULL", sessionId, projectDir) : allRows(getDb(), "SELECT * FROM archive_files WHERE session_id = ? ORDER BY parent_session_id IS NOT NULL", sessionId);
 }
 function getArchivedProjectDirs() {
-  return allRows(getDb(), "SELECT DISTINCT project_dir FROM transcript_files").map((r) => r.project_dir);
+  return allRows(getDb(), "SELECT DISTINCT project_dir FROM archive_files").map((r) => r.project_dir);
 }
 function* archivedLines(fileKey, fromLine = 1) {
-  const rows = iterateRows(
-    getDb(),
-    "SELECT line_number, data FROM transcript_lines WHERE file_key = ? AND line_number >= ? ORDER BY line_number",
-    fileKey,
-    fromLine
-  );
-  for (const row of rows) {
-    yield { lineNumber: row.line_number, text: decompress(row.data).toString("utf8") };
+  const db = getDb();
+  const file2 = getArchivedFile(fileKey);
+  if (!file2) return;
+  for (let next = fromLine; ; ) {
+    const old = oldRows(
+      db,
+      OLD_LINES,
+      `SELECT line_number, data FROM ${OLD_LINES} WHERE file_key = ? AND line_number >= ? AND line_number < ? ORDER BY line_number`,
+      fileKey,
+      next,
+      next + OLD_LINES_PER_READ
+    );
+    const taken = next;
+    for (const row of old) {
+      if (row.line_number !== next) break;
+      yield { lineNumber: next++, text: inflateRawSync(row.data).toString("utf8") };
+    }
+    if (next > taken) continue;
+    const block = readBlockLines(db, file2.file_id, next);
+    if (block) {
+      for (const { lineNumber, line } of block) {
+        yield { lineNumber, text: line().toString("utf8") };
+        next = lineNumber + 1;
+      }
+      continue;
+    }
+    const total = getArchivedFile(fileKey)?.line_count ?? 0;
+    if (next <= total) throw new Error(`souvenir: line ${next} of ${total} of ${fileKey} is missing from the archive`);
+    return;
   }
 }
 function getAttachments(projectDir, sessionId) {
   return allRows(
     getDb(),
-    "SELECT file_key, project_dir, session_id, size, mtime_ms FROM transcript_attachments WHERE project_dir = ? AND session_id = ? ORDER BY file_key",
+    "SELECT file_key, project_dir, session_id, size, mtime_ms FROM attachment_rows WHERE project_dir = ? AND session_id = ? ORDER BY file_key",
     projectDir,
     sessionId
   );
 }
 function getAttachment(fileKey) {
-  return getRow(getDb(), "SELECT * FROM transcript_attachments WHERE file_key = ?", fileKey);
+  const db = getDb();
+  const [old] = oldRows(db, OLD_ATTACHMENTS, `SELECT * FROM ${OLD_ATTACHMENTS} WHERE file_key = ?`, fileKey);
+  if (old) {
+    const { data, ...rest2 } = old;
+    return { ...rest2, content: inflateRawSync(data) };
+  }
+  const row = getRow(db, "SELECT * FROM archive_attachments WHERE file_key = ?", fileKey);
+  if (!row) return null;
+  const { blob_id, ...rest } = row;
+  return { ...rest, content: readBlob(db, blob_id) };
 }
 function getArchiveStats(projectDir) {
   const db = getDb();
@@ -37195,22 +37715,22 @@ function getArchiveStats(projectDir) {
   const files = getRow(db, `
     SELECT COUNT(*) AS files, COUNT(DISTINCT CASE WHEN parent_session_id IS NULL THEN session_id END) AS sessions,
            COALESCE(SUM(line_count), 0) AS lines, COUNT(source_gone_at) AS gone, COUNT(error) AS errors
-    FROM transcript_files ${where}`, ...params);
-  const stored = projectDir ? getRow(db, "SELECT COALESCE(SUM(LENGTH(l.data)), 0) AS bytes FROM transcript_lines l JOIN transcript_files f ON f.file_key = l.file_key WHERE f.project_dir = ?", projectDir) : getRow(db, "SELECT COALESCE(SUM(LENGTH(data)), 0) AS bytes FROM transcript_lines");
-  const attachments = getRow(
-    db,
-    `SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(data)), 0) AS bytes FROM transcript_attachments ${where}`,
-    ...params
-  );
+    FROM archive_files ${where}`, ...params);
+  const bytesOf = (sql) => getRow(db, sql, ...params).bytes;
+  const ofProject = projectDir ? "WHERE file_id IN (SELECT file_id FROM archive_files WHERE project_dir = ?)" : "";
+  const storedBytes = bytesOf(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS bytes FROM archive_blocks ${ofProject}`) + bytesOf(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS bytes FROM archive_blobs WHERE blob_id IN (SELECT blob_id FROM archive_blob_refs ${ofProject})`) + (oldRows(db, OLD_LINES, `SELECT COALESCE(SUM(LENGTH(data)), 0) AS bytes FROM ${OLD_LINES}
+        ${projectDir ? "WHERE file_key IN (SELECT file_key FROM archive_files WHERE project_dir = ?)" : ""}`, ...params)[0]?.bytes ?? 0);
+  const attachments = getRow(db, `SELECT COUNT(*) AS count FROM attachment_rows ${where}`, ...params);
+  const attachmentBytes = bytesOf(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS bytes FROM archive_blobs WHERE blob_id IN (SELECT blob_id FROM archive_attachments ${where})`) + (oldRows(db, OLD_ATTACHMENTS, `SELECT COALESCE(SUM(LENGTH(data)), 0) AS bytes FROM ${OLD_ATTACHMENTS} ${where}`, ...params)[0]?.bytes ?? 0);
   return {
     files: files.files,
     sessions: files.sessions,
     lines: files.lines,
     sourcesGone: files.gone,
     errors: files.errors,
-    storedBytes: stored.bytes,
+    storedBytes,
     attachments: attachments.count,
-    attachmentBytes: attachments.bytes
+    attachmentBytes
   };
 }
 
@@ -37382,7 +37902,7 @@ function serialized(fn) {
 }
 
 // src/archive/archiver.ts
-var BATCH_BYTES = 8 * 1024 * 1024;
+var BATCH_BYTES2 = 8 * 1024 * 1024;
 var FIRST_PROMPT_LABEL_CHARS = 1e3;
 var COUNTED_TYPES = /* @__PURE__ */ new Set(["user", "assistant", "summary"]);
 var NEWLINE = 10;
@@ -37472,7 +37992,7 @@ async function copyProjects(projectDirs, options) {
 async function archiveTranscript(projectDir, source, signal) {
   const db = getDb();
   db.prepare(`
-    INSERT OR IGNORE INTO transcript_files (file_key, project_dir, session_id, parent_session_id, updated_at)
+    INSERT OR IGNORE INTO archive_files (file_key, project_dir, session_id, parent_session_id, updated_at)
     VALUES (?, ?, ?, ?, ?)
   `).run(source.fileKey, projectDir, source.sessionId, source.parentSessionId, (/* @__PURE__ */ new Date()).toISOString());
   let added = 0;
@@ -37488,11 +38008,11 @@ async function archiveTranscript(projectDir, source, signal) {
     if (size < state.archived_bytes) {
       if (state.error?.startsWith(REWRITTEN)) return added;
       const reason = `${REWRITTEN}: it is now ${size} bytes, smaller than the ${state.archived_bytes} bytes already archived; the archived copy is kept unchanged and new lines are not archived`;
-      db.prepare("UPDATE transcript_files SET error = ?, updated_at = ? WHERE file_key = ?").run(reason, (/* @__PURE__ */ new Date()).toISOString(), source.fileKey);
+      db.prepare("UPDATE archive_files SET error = ?, updated_at = ? WHERE file_key = ?").run(reason, (/* @__PURE__ */ new Date()).toISOString(), source.fileKey);
       throw new Error(reason);
     }
     if (size === state.archived_bytes) {
-      if (state.error) db.prepare("UPDATE transcript_files SET error = NULL WHERE file_key = ?").run(source.fileKey);
+      if (state.error) db.prepare("UPDATE archive_files SET error = NULL WHERE file_key = ?").run(source.fileKey);
       return added;
     }
     const batch = readCompleteLines(source.path, state.archived_bytes, size);
@@ -37506,7 +38026,7 @@ async function archiveTranscript(projectDir, source, signal) {
 function readCompleteLines(path, offset, size) {
   const fd = openSync(path, "r");
   try {
-    let length = Math.min(BATCH_BYTES, size - offset);
+    let length = Math.min(BATCH_BYTES2, size - offset);
     for (; ; ) {
       const buf = Buffer.alloc(length);
       const read = readSync(fd, buf, 0, length, offset);
@@ -37532,9 +38052,9 @@ function readCompleteLines(path, offset, size) {
 }
 var WRITE_ATTEMPTS = 6;
 async function writeBatchWhenFree(projectDir, state, lines, bytes) {
-  const compressed = lines.map((line) => compress(line));
+  const prepared = prepareLines(state.line_count + 1, lines);
   const meta3 = readMetadata(projectDir, state, lines);
-  return whenWriteLockFree(state.file_key, () => writeBatch(state, compressed, meta3, bytes));
+  return whenWriteLockFree(state.file_key, () => writeBatch(state, prepared, lines.length, meta3, bytes));
 }
 async function whenWriteLockFree(fileKey, write) {
   for (let attempt = 1; ; attempt++) {
@@ -37548,9 +38068,8 @@ async function whenWriteLockFree(fileKey, write) {
     }
   }
 }
-function writeBatch(state, lines, meta3, bytes) {
+function writeBatch(state, prepared, lineCount, meta3, bytes) {
   const db = getDb();
-  const insertLine = db.prepare("INSERT INTO transcript_lines (file_key, line_number, data) VALUES (?, ?, ?)");
   db.exec("BEGIN IMMEDIATE");
   try {
     const current = getArchivedFile(state.file_key);
@@ -37558,11 +38077,9 @@ function writeBatch(state, lines, meta3, bytes) {
       db.exec("ROLLBACK");
       return null;
     }
-    for (let i = 0; i < lines.length; i++) {
-      insertLine.run(state.file_key, state.line_count + i + 1, lines[i]);
-    }
+    appendLines(db, state.file_id, prepared);
     db.prepare(`
-      UPDATE transcript_files SET
+      UPDATE archive_files SET
         archived_bytes = ?, line_count = ?, entry_count = entry_count + ?,
         first_timestamp = COALESCE(first_timestamp, ?),
         last_timestamp = CASE WHEN ? IS NOT NULL AND (last_timestamp IS NULL OR ? > last_timestamp) THEN ? ELSE last_timestamp END,
@@ -37576,7 +38093,7 @@ function writeBatch(state, lines, meta3, bytes) {
       WHERE file_key = ?
     `).run(
       state.archived_bytes + bytes,
-      state.line_count + lines.length,
+      state.line_count + lineCount,
       meta3.entries,
       meta3.firstTimestamp,
       meta3.lastTimestamp,
@@ -37594,9 +38111,9 @@ function writeBatch(state, lines, meta3, bytes) {
       state.file_key
     );
     db.exec("COMMIT");
-    return lines.length;
+    return lineCount;
   } catch (err) {
-    db.exec("ROLLBACK");
+    rollback(db);
     throw err;
   }
 }
@@ -37653,13 +38170,18 @@ function promptText(entry) {
 async function archiveAttachment(projectDir, source) {
   const stat = statSync2(source.path);
   const db = getDb();
-  const existing = db.prepare("SELECT size, mtime_ms FROM transcript_attachments WHERE file_key = ?").get(source.fileKey);
+  const existing = getRow(db, "SELECT size, mtime_ms FROM attachment_rows WHERE file_key = ?", source.fileKey);
   if (existing && existing.size === stat.size && existing.mtime_ms === stat.mtimeMs) return false;
-  const data = compress(readFileSync2(source.path));
-  await whenWriteLockFree(source.fileKey, () => db.prepare(`
-    INSERT OR REPLACE INTO transcript_attachments (file_key, project_dir, session_id, size, mtime_ms, data, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(source.fileKey, projectDir, source.sessionId, stat.size, stat.mtimeMs, data, (/* @__PURE__ */ new Date()).toISOString()));
+  const blob = prepareBlob(readFileSync2(source.path));
+  await whenWriteLockFree(source.fileKey, () => inTransaction(db, () => {
+    const replaced = getRow(db, "SELECT blob_id FROM archive_attachments WHERE file_key = ?", source.fileKey);
+    if (tableExists(db, OLD_ATTACHMENTS)) db.prepare(`DELETE FROM ${OLD_ATTACHMENTS} WHERE file_key = ?`).run(source.fileKey);
+    db.prepare(`
+      INSERT OR REPLACE INTO archive_attachments (file_key, project_dir, session_id, size, mtime_ms, blob_id, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(source.fileKey, projectDir, source.sessionId, stat.size, stat.mtimeMs, storeBlob(db, blob), (/* @__PURE__ */ new Date()).toISOString());
+    if (replaced) releaseBlobs(db, [replaced.blob_id]);
+  }));
   return true;
 }
 async function markSourcesGone(projectDir, present) {
@@ -37667,7 +38189,7 @@ async function markSourcesGone(projectDir, present) {
   if (gone.length === 0) return 0;
   const db = getDb();
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  const mark = db.prepare("UPDATE transcript_files SET source_gone_at = ? WHERE file_key = ? AND source_gone_at IS NULL");
+  const mark = db.prepare("UPDATE archive_files SET source_gone_at = ? WHERE file_key = ? AND source_gone_at IS NULL");
   await whenWriteLockFree(projectDir, () => inTransaction(db, () => {
     for (const f of gone) mark.run(now, f.file_key);
   }));
@@ -37686,7 +38208,7 @@ function archiveErrorNote(report) {
 function listProjectDirs() {
   const dirs = new Set(listProjectDirsOnDisk());
   for (const dir of getArchivedProjectDirs()) dirs.add(dir);
-  for (const { project_dir } of allRows(getDb(), "SELECT DISTINCT project_dir FROM chunks")) {
+  for (const { project_dir } of allRows(getDb(), "SELECT DISTINCT project_dir FROM chunk_sessions")) {
     dirs.add(project_dir);
   }
   return [...dirs];
@@ -37696,14 +38218,14 @@ function legacySessions(projectDir, sessionId) {
   const params = sessionId ? [projectDir, projectDir, sessionId] : [projectDir, projectDir];
   return allRows(getDb(), `
     SELECT session_id, COUNT(*) AS excerpts, MIN(timestamp) AS first_ts, MAX(timestamp) AS last_ts
-    FROM chunks
-    WHERE project_dir = ? AND session_id NOT IN (SELECT session_id FROM transcript_files WHERE project_dir = ?) ${filter}
+    FROM chunk_rows
+    WHERE project_dir = ? AND session_id NOT IN (SELECT session_id FROM archive_files WHERE project_dir = ?) ${filter}
     GROUP BY session_id`, ...params);
 }
 function legacyFirstPrompt(projectDir, sessionId) {
   const first = getRow(
     getDb(),
-    "SELECT content_text FROM chunks WHERE session_id = ? AND project_dir = ? AND role = 'turn' ORDER BY line_number, part LIMIT 1",
+    "SELECT content_text FROM chunk_rows WHERE session_id = ? AND project_dir = ? AND role = 'turn' ORDER BY line_number, part LIMIT 1",
     sessionId,
     projectDir
   )?.content_text ?? "";
@@ -37819,7 +38341,7 @@ function findSession(sessionId, projectDir) {
   if (archived) {
     return fromArchive(archived, loadSessionIndex(archived.project_dir)?.entries.find((e) => e.sessionId === sessionId));
   }
-  const legacyDirs = projectDir ? [projectDir] : allRows(getDb(), "SELECT DISTINCT project_dir FROM chunks WHERE session_id = ?", sessionId).map((r) => r.project_dir);
+  const legacyDirs = projectDir ? [projectDir] : allRows(getDb(), "SELECT DISTINCT project_dir FROM chunk_sessions WHERE session_id = ?", sessionId).map((r) => r.project_dir);
   for (const dir of legacyDirs) {
     const row = legacySessions(dir, sessionId)[0];
     if (row) return fromLegacy(dir, row, loadSessionIndex(dir)?.entries.find((e) => e.sessionId === sessionId));
@@ -37851,7 +38373,7 @@ function getProjectInfo(projectDir) {
 }
 
 // src/search/copies.ts
-import { createHash } from "crypto";
+import { createHash as createHash2 } from "crypto";
 var CopyMerger = class {
   kept = /* @__PURE__ */ new Map();
   /**
@@ -37861,7 +38383,7 @@ var CopyMerger = class {
    */
   isCopy(result, fullText) {
     if (!result.entryUuid) return false;
-    const key = `${result.entryUuid}\0${createHash("sha1").update(fullText).digest("hex")}`;
+    const key = `${result.entryUuid}\0${createHash2("sha1").update(fullText).digest("hex")}`;
     const original = this.kept.get(key);
     if (!original) {
       this.kept.set(key, result);
@@ -39238,7 +39760,7 @@ function migrateDocChunksTable(db) {
       DELETE FROM doc_index_state;
     `);
     return true;
-  }, "IMMEDIATE");
+  });
   if (!migrated) return;
   db.exec("PRAGMA incremental_vacuum");
   logger.info(`Doc chunks table migrated to schema ${DOCS_SCHEMA_VERSION}: every file will be indexed again`);
@@ -40278,7 +40800,7 @@ function readSavedFile(path) {
   for (let i = 0; i < segments.length; i++) {
     const saved = getAttachment(segments.slice(i).join("/"));
     if (!saved) continue;
-    const data = decompress(saved.data);
+    const data = saved.content;
     const extension = saved.file_key.slice(saved.file_key.lastIndexOf(".") + 1).toLowerCase();
     const label = `Saved file ${saved.file_key} (${saved.size} bytes, session ${saved.session_id})`;
     const mimeType = IMAGE_TYPES[extension];
@@ -40340,10 +40862,10 @@ import { existsSync as existsSync6 } from "fs";
 import { parse as parse3 } from "path";
 
 // src/tools/confirm.ts
-import { createHash as createHash2 } from "crypto";
+import { createHash as createHash3 } from "crypto";
 var DECLINED = "Cancelled: not confirmed (the user declined or dismissed the dialog, or this session cannot show one, as in claude -p: run it from an interactive session). Nothing was changed.";
 function confirmKey(question) {
-  return `confirm-${createHash2("sha256").update(question).digest("hex").slice(0, 16)}`;
+  return `confirm-${createHash3("sha256").update(question).digest("hex").slice(0, 16)}`;
 }
 var ConfirmationNeeded = class extends Error {
   constructor(question) {
@@ -40522,6 +41044,11 @@ function getStatusReport(projectFilter) {
   lines.push(`  Saved files (tool results, images \u2026): ${archive.attachments} | ${formatSize2(archive.attachmentBytes)} compressed`);
   lines.push(`  Transcripts Claude Code deleted, read from the archive: ${archive.sourcesGone}`);
   if (archive.errors > 0) lines.push(`  Transcripts that could not be archived further: ${archive.errors} (souvenir_sessions and souvenir_read report why)`);
+  const compacting = compactProgress(getDb());
+  if (compacting) {
+    const { lines: oldLines, attachments, chunks, freeBytes: freeBytes2 } = compacting;
+    lines.push(oldLines + attachments + chunks > 0 ? `  Being compacted in the background (everything stays readable meanwhile): ${oldLines} lines, ${attachments} saved files and ${chunks} chunks left, then the database file shrinks.` : `  Compacted: ${formatSize2(freeBytes2)} being given back to the disk in the background.`);
+  }
   lines.push("");
   lines.push("Semantic Index Status:");
   lines.push(`  Built with: ${identity ? describeIdentity(identity) : "not built yet"}`);
@@ -40687,12 +41214,12 @@ function runVacuum() {
 // src/tools/docs.ts
 import { existsSync as existsSync8, statSync as statSync5, readFileSync as readFileSync5, writeFileSync } from "fs";
 import { resolve as resolve2, relative as relative4 } from "path";
-import { createHash as createHash4 } from "crypto";
+import { createHash as createHash5 } from "crypto";
 
 // src/docs/indexer.ts
 import { statSync as statSync4, readdirSync as readdirSync2, readFileSync as readFileSync4 } from "fs";
 import { join as join5, relative as relative3, resolve } from "path";
-import { createHash as createHash3 } from "crypto";
+import { createHash as createHash4 } from "crypto";
 
 // src/docs/chunker.ts
 import { readFileSync as readFileSync3 } from "fs";
@@ -41048,7 +41575,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       }
       try {
         const content = readFileSync4(absolutePath, "utf-8");
-        const contentHash = createHash3("sha256").update(content).digest("hex");
+        const contentHash = createHash4("sha256").update(content).digest("hex");
         insertSnapshot(projectRoot, relativePath, content, contentHash, stat.size);
       } catch (snapErr) {
         logger.error(`Snapshot error for ${relativePath}:`, snapErr);
@@ -41614,7 +42141,7 @@ async function handleRestore(projectRoot, params, confirm2) {
   if (existsSync8(absolutePath)) {
     try {
       const currentContent = readFileSync5(absolutePath, "utf-8");
-      const currentHash = createHash4("sha256").update(currentContent).digest("hex");
+      const currentHash = createHash5("sha256").update(currentContent).digest("hex");
       const currentStat = statSync5(absolutePath);
       backupSnapshotCreated = insertSnapshot(
         projectRoot,
@@ -42298,7 +42825,7 @@ var INSTRUCTIONS = `souvenir searches this user's past Claude Code conversations
 - For work done in another project, search with project "all" (souvenir_projects lists them).
 - To learn why some code or a commit changed, search the commit hash or the file name in the conversations: the session that made the change holds the reason.
 - Past sessions are also resources (souvenir://session/<session_id>) that the user can cite with @; the @ list holds the 50 most recent of the project, souvenir_sessions lists them all, page by page.`;
-var server = new McpServer({ name: "souvenir", version: "0.7.2" }, { instructions: INSTRUCTIONS });
+var server = new McpServer({ name: "souvenir", version: "0.8.0" }, { instructions: INSTRUCTIONS });
 var READ_ONLY = { readOnlyHint: true };
 var LARGE_RESULT_META = { "anthropic/maxResultSizeChars": 1e5 };
 function toolHandler(name, handler) {

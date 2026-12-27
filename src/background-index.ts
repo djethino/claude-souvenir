@@ -1,7 +1,8 @@
 /**
  * Background archiving and indexation entry point for souvenir hooks: archives every project's
  * transcripts (see archive/archiver.ts), then indexes the current project, then re-indexes a few
- * transcripts whose chunks were made before 0.6.0 (see upgradeOldChunks).
+ * transcripts whose chunks were made before 0.6.0 (see upgradeOldChunks), then converts a database
+ * made before 0.8.0 to the compact storage (see db/compact.ts).
  * Called async by Stop, PostToolUse, UserPromptSubmit, PreCompact hooks.
  *
  * Each hook is a new process, so coordination is file-based:
@@ -17,13 +18,15 @@
 
 import { readFileSync, writeFileSync, writeSync, mkdirSync, unlinkSync, openSync, closeSync } from 'fs';
 import { join } from 'path';
+import { constants, setPriority } from 'os';
 import { getSouvenirDir } from './utils/paths.js';
 import { getConfig } from './config.js';
 import { createEmbeddingProvider } from './tools/helpers.js';
 import { buildIndex, upgradeOldChunks } from './db/indexer.js';
 import { buildDocsIndex } from './docs/indexer.js';
 import { docsDbExists, getDocSources } from './docs/store.js';
-import { getTranscriptsWithOldChunks } from './db/store.js';
+import { getDb, getTranscriptsWithOldChunks } from './db/store.js';
+import { compactStorage } from './db/compact.js';
 import { CHUNK_TEXT_FORMAT } from './embedding/chunker.js';
 import { archiveProjects } from './archive/archiver.js';
 import { listProjectDirsOnDisk } from './transcript/discovery.js';
@@ -34,6 +37,8 @@ const LAST_RUN_FILE = join(SOUVENIR_DIR, 'bg-index.last');
 const MIN_INTERVAL_MS = 30_000; // 30s debounce
 /** Time a run spends re-indexing chunks made before 0.6.0 (checked between transcripts): the next run goes on. */
 const UPGRADE_BUDGET_MS = 5 * 60_000;
+/** Time a run spends converting a database made before 0.8.0 (checked between batches): the next run goes on. */
+const COMPACT_BUDGET_MS = 5 * 60_000;
 
 mkdirSync(SOUVENIR_DIR, { recursive: true });
 
@@ -93,6 +98,26 @@ async function run(): Promise<void> {
   }
   if (archive.errors.length > 0) process.exitCode = 1;
 
+  try {
+    await index();
+  } finally {
+    // Needs no embedding server: done even when the index could not be updated
+    await compact();
+  }
+}
+
+/** Convert a database made before 0.8.0, a few minutes per run, without slowing the machine down. */
+async function compact(): Promise<void> {
+  setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
+  try {
+    await compactStorage(getDb(), { deadline: Date.now() + COMPACT_BUDGET_MS });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(`could not go on compacting the database (${reason}). Nothing is lost, the next run tries again${/full/i.test(reason) ? ': free some disk space' : ''}`);
+  }
+}
+
+async function index(): Promise<void> {
   const config = getConfig();
   const projectRoot = config.cwd;
   const hasDocs = docsDbExists(projectRoot) && getDocSources(projectRoot).length > 0;

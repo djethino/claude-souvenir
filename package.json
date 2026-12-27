@@ -1,6 +1,6 @@
 {
   "name": "asymptomatik-souvenir",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "MCP server for searching and browsing Claude Code conversation transcripts",
   "type": "module",
   "bin": {
@@ -13,6 +13,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
+    "test": "node scripts/test.mjs",
     "vendor": "node scripts/vendor-sqlite-vec.mjs",
     "vendor:check": "node scripts/vendor-sqlite-vec.mjs --check",
     "prepublishOnly": "npm run build"

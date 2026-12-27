@@ -15,12 +15,15 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'fs';
 import { setImmediate as nextTick } from 'timers/promises';
 import { getDb, removeCaseDuplicateArchives } from '../db/store.js';
-import { inTransaction } from '../db/sqlite.js';
+import { getRow, inTransaction, rollback } from '../db/sqlite.js';
+import { tableExists } from '../db/identity.js';
+import { OLD_ATTACHMENTS } from '../db/schema.js';
 import { logger } from '../utils/logger.js';
 import { serialized } from '../utils/serial.js';
 import { isProjectPath } from '../utils/paths.js';
 import { listProjectDirsOnDisk, listSourceFiles, type SourceAttachment, type SourceTranscript } from '../transcript/discovery.js';
-import { compress, getArchivedFile, getArchivedFiles, type ArchivedFileRow } from './store.js';
+import { appendLines, prepareBlob, prepareLines, releaseBlobs, storeBlob, type PreparedLines } from './blocks.js';
+import { getArchivedFile, getArchivedFiles, type ArchivedFileRow } from './store.js';
 
 export interface ArchiveProgress {
   phase: string;
@@ -177,7 +180,7 @@ interface LineMetadata {
 async function archiveTranscript(projectDir: string, source: SourceTranscript, signal?: AbortSignal): Promise<number> {
   const db = getDb();
   db.prepare(`
-    INSERT OR IGNORE INTO transcript_files (file_key, project_dir, session_id, parent_session_id, updated_at)
+    INSERT OR IGNORE INTO archive_files (file_key, project_dir, session_id, parent_session_id, updated_at)
     VALUES (?, ?, ?, ?, ?)
   `).run(source.fileKey, projectDir, source.sessionId, source.parentSessionId, new Date().toISOString());
 
@@ -196,11 +199,11 @@ async function archiveTranscript(projectDir: string, source: SourceTranscript, s
       // Reported once (this run's error), then kept on the transcript: status and session lists show it
       if (state.error?.startsWith(REWRITTEN)) return added;
       const reason = `${REWRITTEN}: it is now ${size} bytes, smaller than the ${state.archived_bytes} bytes already archived; the archived copy is kept unchanged and new lines are not archived`;
-      db.prepare('UPDATE transcript_files SET error = ?, updated_at = ? WHERE file_key = ?').run(reason, new Date().toISOString(), source.fileKey);
+      db.prepare('UPDATE archive_files SET error = ?, updated_at = ? WHERE file_key = ?').run(reason, new Date().toISOString(), source.fileKey);
       throw new Error(reason);
     }
     if (size === state.archived_bytes) {
-      if (state.error) db.prepare('UPDATE transcript_files SET error = NULL WHERE file_key = ?').run(source.fileKey);
+      if (state.error) db.prepare('UPDATE archive_files SET error = NULL WHERE file_key = ?').run(source.fileKey);
       return added;
     }
 
@@ -256,9 +259,9 @@ const WRITE_ATTEMPTS = 6;
  */
 async function writeBatchWhenFree(projectDir: string, state: ArchivedFileRow, lines: Buffer[], bytes: number): Promise<number | null> {
   // Compressed before taking the lock: the lock is held only for the inserts
-  const compressed = lines.map((line) => compress(line));
+  const prepared = prepareLines(state.line_count + 1, lines);
   const meta = readMetadata(projectDir, state, lines);
-  return whenWriteLockFree(state.file_key, () => writeBatch(state, compressed, meta, bytes));
+  return whenWriteLockFree(state.file_key, () => writeBatch(state, prepared, lines.length, meta, bytes));
 }
 
 /** Run a write, again while another process holds the write lock (up to WRITE_ATTEMPTS times). */
@@ -276,9 +279,8 @@ async function whenWriteLockFree<T>(fileKey: string, write: () => T): Promise<T>
 }
 
 /** Write one batch of lines. Null when another process changed the copy since state was read. */
-function writeBatch(state: ArchivedFileRow, lines: Uint8Array[], meta: LineMetadata, bytes: number): number | null {
+function writeBatch(state: ArchivedFileRow, prepared: PreparedLines, lineCount: number, meta: LineMetadata, bytes: number): number | null {
   const db = getDb();
-  const insertLine = db.prepare('INSERT INTO transcript_lines (file_key, line_number, data) VALUES (?, ?, ?)');
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -287,11 +289,9 @@ function writeBatch(state: ArchivedFileRow, lines: Uint8Array[], meta: LineMetad
       db.exec('ROLLBACK');
       return null;
     }
-    for (let i = 0; i < lines.length; i++) {
-      insertLine.run(state.file_key, state.line_count + i + 1, lines[i]);
-    }
+    appendLines(db, state.file_id, prepared);
     db.prepare(`
-      UPDATE transcript_files SET
+      UPDATE archive_files SET
         archived_bytes = ?, line_count = ?, entry_count = entry_count + ?,
         first_timestamp = COALESCE(first_timestamp, ?),
         last_timestamp = CASE WHEN ? IS NOT NULL AND (last_timestamp IS NULL OR ? > last_timestamp) THEN ? ELSE last_timestamp END,
@@ -304,7 +304,7 @@ function writeBatch(state: ArchivedFileRow, lines: Uint8Array[], meta: LineMetad
         source_gone_at = NULL, error = NULL, updated_at = ?
       WHERE file_key = ?
     `).run(
-      state.archived_bytes + bytes, state.line_count + lines.length, meta.entries,
+      state.archived_bytes + bytes, state.line_count + lineCount, meta.entries,
       meta.firstTimestamp,
       meta.lastTimestamp, meta.lastTimestamp, meta.lastTimestamp,
       meta.firstPrompt,
@@ -317,9 +317,9 @@ function writeBatch(state: ArchivedFileRow, lines: Uint8Array[], meta: LineMetad
       state.file_key,
     );
     db.exec('COMMIT');
-    return lines.length;
+    return lineCount;
   } catch (err) {
-    db.exec('ROLLBACK');
+    rollback(db);
     throw err;
   }
 }
@@ -383,15 +383,19 @@ function promptText(entry: Record<string, unknown>): string {
 async function archiveAttachment(projectDir: string, source: SourceAttachment): Promise<boolean> {
   const stat = statSync(source.path);
   const db = getDb();
-  const existing = db.prepare('SELECT size, mtime_ms FROM transcript_attachments WHERE file_key = ?').get(source.fileKey) as
-    { size: number; mtime_ms: number } | undefined;
+  const existing = getRow<{ size: number; mtime_ms: number }>(db, 'SELECT size, mtime_ms FROM attachment_rows WHERE file_key = ?', source.fileKey);
   if (existing && existing.size === stat.size && existing.mtime_ms === stat.mtimeMs) return false;
 
-  const data = compress(readFileSync(source.path));
-  await whenWriteLockFree(source.fileKey, () => db.prepare(`
-    INSERT OR REPLACE INTO transcript_attachments (file_key, project_dir, session_id, size, mtime_ms, data, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(source.fileKey, projectDir, source.sessionId, stat.size, stat.mtimeMs, data, new Date().toISOString()));
+  const blob = prepareBlob(readFileSync(source.path));
+  await whenWriteLockFree(source.fileKey, () => inTransaction(db, () => {
+    const replaced = getRow<{ blob_id: number }>(db, 'SELECT blob_id FROM archive_attachments WHERE file_key = ?', source.fileKey);
+    if (tableExists(db, OLD_ATTACHMENTS)) db.prepare(`DELETE FROM ${OLD_ATTACHMENTS} WHERE file_key = ?`).run(source.fileKey);
+    db.prepare(`
+      INSERT OR REPLACE INTO archive_attachments (file_key, project_dir, session_id, size, mtime_ms, blob_id, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(source.fileKey, projectDir, source.sessionId, stat.size, stat.mtimeMs, storeBlob(db, blob), new Date().toISOString());
+    if (replaced) releaseBlobs(db, [replaced.blob_id]);
+  }));
   return true;
 }
 
@@ -401,7 +405,7 @@ async function markSourcesGone(projectDir: string, present: Set<string>): Promis
   if (gone.length === 0) return 0;
   const db = getDb();
   const now = new Date().toISOString();
-  const mark = db.prepare('UPDATE transcript_files SET source_gone_at = ? WHERE file_key = ? AND source_gone_at IS NULL');
+  const mark = db.prepare('UPDATE archive_files SET source_gone_at = ? WHERE file_key = ? AND source_gone_at IS NULL');
   await whenWriteLockFree(projectDir, () => inTransaction(db, () => {
     for (const f of gone) mark.run(now, f.file_key);
   }));

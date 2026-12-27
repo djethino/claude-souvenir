@@ -4,9 +4,13 @@ import { isAbsolute, relative, sep } from 'path';
 import { getDbPath, getProjectsDir } from '../utils/paths.js';
 import { logger } from '../utils/logger.js';
 import {
-  CREATE_TABLES, CREATE_INDEXES, SCHEMA_VERSION, CHUNK_VECTORS, CHUNKS_UNIQUE_KEY, LEGACY_VEC_TABLE, KEEP_PARTIAL_EXCERPTS, KEEP_PARTIAL_EXCERPTS_TRIGGER,
-  chunksTableSql, createChunkVectorsTable,
+  SCHEMA_5_TABLES, SCHEMA_VERSION, CHUNK_VECTORS, CHUNKS_UNIQUE_KEY, EXCERPT_VECTORS, LEGACY_VEC_TABLE, KEEP_PARTIAL_EXCERPTS,
+  KEEP_PARTIAL_EXCERPTS_TRIGGER, OLD_ATTACHMENTS, OLD_CHUNKS, OLD_KEEP_PARTIAL_EXCERPTS, OLD_KEEP_PARTIAL_TRIGGER, OLD_LINES,
+  chunksTableSql, createChunkVectorsTable, createExcerptVectorsTable,
 } from './schema.js';
+import { hasOldTables, switchToCompactStorage } from './compact.js';
+import { dateFilterMs, quantize, timestampMs } from './vectors.js';
+import { deleteLines, releaseBlobs } from '../archive/blocks.js';
 import { type Db, openDatabase, inTransaction, vectorBlob, getRow, allRows, iterateRows } from './sqlite.js';
 import {
   IndexMismatchError, assertSameIdentity, deleteOrphanVectors, getStoredIdentity, migrateLegacyIdentity,
@@ -74,13 +78,9 @@ export function getDb(): Db {
 
   const db = openDatabase(getDbPath(), 'transcripts');
   try {
-    db.exec(CREATE_TABLES);
-    migrateLegacyIdentity(db);
-    migrateLegacyVectors(db);
-    migrateChunksTable(db);
-    migrateIndexStateKeys(db);
+    if (hasOldTables(db)) upgradeToSchema5(db);
+    switchToCompactStorage(db);
     markIndexedBeforeUpgrade(db);
-    db.exec(CREATE_INDEXES);
 
     // Store schema version
     db.prepare('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)').run(
@@ -96,6 +96,20 @@ export function getDb(): Db {
   _db = db;
   logger.info('Database initialized');
   return db;
+}
+
+/** Bring a database of any older schema to schema 5, the one switchToCompactStorage starts from. */
+function upgradeToSchema5(db: Db): void {
+  try {
+    db.exec(SCHEMA_5_TABLES);
+    migrateLegacyIdentity(db);
+    migrateLegacyVectors(db);
+    migrateChunksTable(db);
+    migrateIndexStateKeys(db);
+  } catch (err) {
+    // Another process went on to schema 6 meanwhile: its old tables are no longer there
+    if (hasOldTables(db)) throw err;
+  }
 }
 
 /**
@@ -151,7 +165,7 @@ function migrateLegacyVectors(db: Db): void {
     }
     db.exec(`DROP TABLE ${LEGACY_VEC_TABLE}`);
     return true;
-  }, 'IMMEDIATE');
+  });
   if (!migrated) return;
 
   // The copy went through the WAL and freed the old table's pages: give the space back
@@ -192,11 +206,11 @@ function migrateChunksTable(db: Db): void {
       if (orphans > 0) logger.info(`Deleted ${orphans} vectors of chunks that no longer exist`);
     }
     return true;
-  }, 'IMMEDIATE');
+  });
   if (!migrated) return;
   db.exec('PRAGMA incremental_vacuum');
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-  logger.info(`Chunks table migrated to schema ${SCHEMA_VERSION} in ${Date.now() - started} ms`);
+  logger.info(`Chunks table migrated to schema 5 in ${Date.now() - started} ms`);
 }
 
 /**
@@ -214,7 +228,7 @@ function markIndexedBeforeUpgrade(db: Db): void {
         SELECT DISTINCT substr(file_path, 1, instr(file_path, '/') - 1) AS project_dir FROM index_state WHERE instr(file_path, '/') > 1)`)
       .run(INDEXED_KEY, new Date().toISOString());
     db.prepare('INSERT INTO metadata (key, value) VALUES (?, ?)').run('indexed_markers_initialized', new Date().toISOString());
-  }, 'IMMEDIATE');
+  });
 }
 
 /**
@@ -252,19 +266,35 @@ export function prepareVectorIndex(identity: EmbeddingIdentity, options: { reset
 
   inTransaction(db, () => {
     if (options.resetAll) {
-      if (tableExists(db, CHUNK_VECTORS)) db.exec(`DROP TABLE ${CHUNK_VECTORS}`);
+      for (const table of vectorTables(db)) db.exec(`DROP TABLE ${table}`);
       // Chunks of archived transcripts only: a partial session of another project may share an id
-      db.exec('DELETE FROM chunks WHERE EXISTS (SELECT 1 FROM transcript_files f WHERE f.session_id = chunks.session_id AND f.project_dir = chunks.project_dir)');
+      db.exec(`DELETE FROM excerpts WHERE session IN (
+        SELECT s.id FROM index_sessions s JOIN archive_files f ON f.session_id = s.session_id AND f.project_dir = s.project_dir)`);
+      if (tableExists(db, OLD_CHUNKS)) {
+        db.exec(`DELETE FROM ${OLD_CHUNKS} WHERE EXISTS (
+          SELECT 1 FROM archive_files f WHERE f.session_id = ${OLD_CHUNKS}.session_id AND f.project_dir = ${OLD_CHUNKS}.project_dir)`);
+      }
       db.exec('DELETE FROM index_state');
       const markPending = db.prepare('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)');
-      for (const { project_dir } of allRows<{ project_dir: string }>(db, 'SELECT DISTINCT project_dir FROM chunks')) {
+      for (const { project_dir } of allRows<{ project_dir: string }>(db, 'SELECT DISTINCT project_dir FROM chunk_sessions')) {
         markPending.run(PENDING_VECTORS_KEY + project_dir, new Date().toISOString());
       }
       db.prepare('DELETE FROM metadata WHERE key LIKE ?').run(`${INDEXED_KEY}%`);
     }
-    if (!tableExists(db, CHUNK_VECTORS)) db.exec(createChunkVectorsTable(identity.dimensions));
+    if (!tableExists(db, EXCERPT_VECTORS)) db.exec(createExcerptVectorsTable(identity.dimensions));
     setStoredIdentity(db, identity);
   });
+}
+
+/** The vector tables there are: the current one, and the old one while it is being converted. */
+function vectorTables(db: Db): string[] {
+  return [EXCERPT_VECTORS, CHUNK_VECTORS].filter((table) => tableExists(db, table));
+}
+
+/** Id of a session of a project in the search index, created when it has none. */
+function indexSessionId(db: Db, sessionId: string, projectDir: string): number {
+  db.prepare('INSERT OR IGNORE INTO index_sessions (session_id, project_dir) VALUES (?, ?)').run(sessionId, projectDir);
+  return getRow<{ id: number }>(db, 'SELECT id FROM index_sessions WHERE session_id = ? AND project_dir = ?', sessionId, projectDir)!.id;
 }
 
 /**
@@ -274,7 +304,7 @@ export function prepareVectorIndex(identity: EmbeddingIdentity, options: { reset
 export function assertSearchable(identity: EmbeddingIdentity): void {
   const db = getDb();
   const stored = getStoredIdentity(db);
-  if (!stored || !tableExists(db, CHUNK_VECTORS)) {
+  if (!stored || !tableExists(db, EXCERPT_VECTORS)) {
     throw new IndexMismatchError('No semantic index found. Run souvenir_index with action="build" first to create the index.');
   }
   assertSameIdentity(stored, identity, 'transcript', REBUILD_HINT);
@@ -334,7 +364,7 @@ export function appendChunks(
     db.prepare('INSERT OR REPLACE INTO index_state (file_path, file_size, last_line, indexed_at) VALUES (?, ?, ?, ?)')
       .run(file.file_key, file.archived_bytes, lastLine, new Date().toISOString());
     return inserted;
-  }, 'IMMEDIATE');
+  });
 }
 
 /** Insert chunks and their vectors, inside the caller's transaction. Returns how many were new. */
@@ -344,15 +374,24 @@ function insertChunkRows(db: Db, chunks: NewChunk[], embeddings: Float32Array[])
   }
 
   const insertChunk = db.prepare(`
-    INSERT OR IGNORE INTO chunks (session_id, project_dir, entry_uuid, role, timestamp, line_number, part, end_line, text_start, text_end, text_format)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR IGNORE INTO excerpts (session, entry_uuid, role, timestamp, line_number, part, end_line, text_start, text_end, text_format)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  // The same chunk may be there already, not converted yet (db/compact.ts)
+  const old = tableExists(db, OLD_CHUNKS)
+    ? db.prepare(`SELECT 1 FROM ${OLD_CHUNKS} WHERE session_id = ? AND project_dir = ? AND line_number = ? AND part = ?`)
+    : null;
+  const sessions = new Map<string, number>();
 
   let inserted = 0;
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
+    if (old?.get(chunk.session_id, chunk.project_dir, chunk.line_number, chunk.part)) continue;
+    const key = `${chunk.project_dir}/${chunk.session_id}`;
+    const session = sessions.get(key) ?? indexSessionId(db, chunk.session_id, chunk.project_dir);
+    sessions.set(key, session);
     const result = insertChunk.run(
-      chunk.session_id, chunk.project_dir, chunk.entry_uuid || null, chunk.role,
+      session, chunk.entry_uuid || null, chunk.role,
       chunk.timestamp || null, chunk.line_number, chunk.part,
       chunk.end_line, chunk.text_start, chunk.text_end, chunk.text_format,
     );
@@ -367,12 +406,14 @@ function insertChunkRows(db: Db, chunks: NewChunk[], embeddings: Float32Array[])
 
 /** Delete chunks and their vectors, inside the caller's transaction. */
 function deleteChunkRows(db: Db, chunkIds: number[]): void {
-  if (tableExists(db, CHUNK_VECTORS)) {
-    const deleteVector = db.prepare(`DELETE FROM ${CHUNK_VECTORS} WHERE chunk_id = ?`);
+  for (const table of vectorTables(db)) {
+    const deleteVector = db.prepare(`DELETE FROM ${table} WHERE chunk_id = ?`);
     for (const id of chunkIds) deleteVector.run(BigInt(id));
   }
-  const deleteChunk = db.prepare('DELETE FROM chunks WHERE chunk_id = ?');
-  for (const id of chunkIds) deleteChunk.run(id);
+  for (const table of ['excerpts', OLD_CHUNKS].filter((t) => tableExists(db, t))) {
+    const deleteChunk = db.prepare(`DELETE FROM ${table} WHERE chunk_id = ?`);
+    for (const id of chunkIds) deleteChunk.run(id);
+  }
 }
 
 /**
@@ -390,12 +431,12 @@ export function replaceTranscriptChunks(
   const db = getDb();
   return inTransaction(db, () => {
     const old = allRows<{ chunk_id: number }>(db, `
-      SELECT chunk_id FROM chunks WHERE session_id = ? AND project_dir = ?
+      SELECT chunk_id FROM chunk_rows WHERE session_id = ? AND project_dir = ?
         AND (line_number BETWEEN ? AND ?${fromLine === 1 ? ' OR line_number IS NULL' : ''})`,
       file.session_id, file.project_dir, fromLine, toLine);
     deleteChunkRows(db, old.map((r) => r.chunk_id));
     return insertChunkRows(db, chunks, embeddings);
-  }, 'IMMEDIATE');
+  });
 }
 
 /** SQL condition: a chunk of an archived transcript made by an older chunker (or before 0.6.0, without format). */
@@ -407,7 +448,7 @@ const OUTDATED = '(c.text_format IS NULL OR c.text_format <> ?)';
  */
 export function rangeNeedsReindex(file: { session_id: string; project_dir: string }, fromLine: number, toLine: number, format: number): boolean {
   const row = getRow<{ outdated: number; current: number }>(getDb(), `
-    SELECT COALESCE(SUM(${OUTDATED}), 0) AS outdated, COALESCE(SUM(c.text_format = ?), 0) AS current FROM chunks c
+    SELECT COALESCE(SUM(${OUTDATED}), 0) AS outdated, COALESCE(SUM(c.text_format = ?), 0) AS current FROM chunk_rows c
     WHERE c.session_id = ? AND c.project_dir = ? AND (c.line_number BETWEEN ? AND ?${fromLine === 1 ? ' OR c.line_number IS NULL' : ''})`,
     format, format, file.session_id, file.project_dir, fromLine, toLine)!;
   return row.outdated > 0 || row.current === 0;
@@ -421,17 +462,17 @@ export function rangeNeedsReindex(file: { session_id: string; project_dir: strin
  */
 export function getTranscriptsWithOldChunks(format: number): ArchivedFileRow[] {
   return allRows<ArchivedFileRow>(getDb(), `
-    SELECT f.* FROM transcript_files f
-    WHERE EXISTS (SELECT 1 FROM chunks c WHERE c.session_id = f.session_id AND c.project_dir = f.project_dir AND ${OUTDATED})
+    SELECT f.* FROM archive_files f
+    WHERE EXISTS (SELECT 1 FROM chunk_rows c WHERE c.session_id = f.session_id AND c.project_dir = f.project_dir AND ${OUTDATED})
     ORDER BY f.last_timestamp DESC`, format);
 }
 
 /** Chunks of archived transcripts made before 0.6.0, still to be cut again (see getTranscriptsWithOldChunks). */
 export function countOldChunks(format: number, projectDir?: string): { chunks: number; transcripts: number } {
   return getRow<{ chunks: number; transcripts: number }>(getDb(), `
-    SELECT COUNT(*) AS chunks, COUNT(DISTINCT c.session_id) AS transcripts FROM chunks c
+    SELECT COUNT(*) AS chunks, COUNT(DISTINCT c.session_id) AS transcripts FROM chunk_rows c
     WHERE ${OUTDATED} ${projectDir ? 'AND c.project_dir = ?' : ''}
-      AND EXISTS (SELECT 1 FROM transcript_files f WHERE f.session_id = c.session_id AND f.project_dir = c.project_dir)`,
+      AND EXISTS (SELECT 1 FROM archive_files f WHERE f.session_id = c.session_id AND f.project_dir = c.project_dir)`,
     format, ...(projectDir ? [projectDir] : []))!;
 }
 
@@ -439,17 +480,17 @@ export function countOldChunks(format: number, projectDir?: string): { chunks: n
 function insertVector(
   db: Db,
   chunkId: bigint,
-  chunk: { project_dir: string; session_id: string; role: string | null; timestamp?: string | null },
+  chunk: { project_dir: string; session_id: string; timestamp?: string | null },
   hasUser: boolean,
   hasAssistant: boolean,
   embedding: Float32Array,
 ): void {
   db.prepare(`
-    INSERT INTO ${CHUNK_VECTORS} (chunk_id, project_dir, session_id, role, has_user, has_assistant, timestamp, embedding)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO ${EXCERPT_VECTORS} (chunk_id, project_dir, session, has_user, has_assistant, ts, embedding)
+    VALUES (?, ?, ?, ?, ?, ?, vec_int8(?))
   `).run(
-    chunkId, chunk.project_dir, chunk.session_id, chunk.role ?? '',
-    hasUser ? 1n : 0n, hasAssistant ? 1n : 0n, chunk.timestamp ?? '', vectorBlob(embedding),
+    chunkId, chunk.project_dir, BigInt(indexSessionId(db, chunk.session_id, chunk.project_dir)),
+    hasUser ? 1n : 0n, hasAssistant ? 1n : 0n, BigInt(timestampMs(chunk.timestamp)), quantize(embedding),
   );
 }
 
@@ -467,7 +508,7 @@ export function markProjectIndexed(projectDir: string): void {
 export function getIndexProgress(projectDir: string): { indexedLines: number; totalLines: number } {
   return getRow<{ indexedLines: number; totalLines: number }>(getDb(), `
     SELECT COALESCE(SUM(MIN(COALESCE(s.last_line, 0), f.line_count)), 0) AS indexedLines, COALESCE(SUM(f.line_count), 0) AS totalLines
-    FROM transcript_files f LEFT JOIN index_state s ON s.file_path = f.file_key
+    FROM archive_files f LEFT JOIN index_state s ON s.file_path = f.file_key
     WHERE f.project_dir = ?`, projectDir)!;
 }
 
@@ -482,10 +523,10 @@ export function hasPendingVectors(projectDir: string): boolean {
  */
 export function getChunksWithoutVectors(projectDir: string, afterChunkId: number, limit: number): { missing: ChunkRow[]; lastChunkId: number | null } {
   const db = getDb();
-  const page = allRows<ChunkRow>(db, 'SELECT * FROM chunks WHERE project_dir = ? AND chunk_id > ? ORDER BY chunk_id LIMIT ?', projectDir, afterChunkId, limit);
+  const page = allRows<ChunkRow>(db, 'SELECT * FROM chunk_rows WHERE project_dir = ? AND chunk_id > ? ORDER BY chunk_id LIMIT ?', projectDir, afterChunkId, limit);
   if (page.length === 0) return { missing: [], lastChunkId: null };
-  const hasVector = db.prepare(`SELECT 1 FROM ${CHUNK_VECTORS} WHERE chunk_id = ?`);
-  return { missing: page.filter((c) => !hasVector.get(BigInt(c.chunk_id))), lastChunkId: page[page.length - 1].chunk_id };
+  const hasVector = vectorTables(db).map((table) => db.prepare(`SELECT 1 FROM ${table} WHERE chunk_id = ?`));
+  return { missing: page.filter((c) => !hasVector.some((s) => s.get(BigInt(c.chunk_id)))), lastChunkId: page[page.length - 1].chunk_id };
 }
 
 /** Give vectors to existing chunks (re-embedded after a model change). */
@@ -524,27 +565,53 @@ export function searchSemantic(
 ): VecSearchResult[] {
   assertSearchable(identity);
   const db = getDb();
-  const filters: string[] = [];
-  const params: SQLInputValue[] = [vectorBlob(queryEmbedding), options.topK || 10];
+  const topK = options.topK || 10;
+  const from = options.dateFrom ? dateFilterMs(options.dateFrom) : null;
+  const to = options.dateTo ? dateFilterMs(options.dateTo) : null;
 
-  if (options.projectDir) { filters.push('project_dir = ?'); params.push(options.projectDir); }
-  if (options.sessionId) { filters.push('session_id = ?'); params.push(options.sessionId); }
-  if (options.speaker === 'user') filters.push('has_user = 1');
-  if (options.speaker === 'assistant') filters.push('has_assistant = 1');
-  // '' marks chunks without timestamp: a date filter excludes them, as SQL NULL would
-  if (options.dateFrom || options.dateTo) filters.push("timestamp != ''");
-  if (options.dateFrom) { filters.push('timestamp >= ?'); params.push(options.dateFrom); }
-  if (options.dateTo) { filters.push('timestamp <= ?'); params.push(options.dateTo); }
+  // One reading of the database: chunks may be moving from the old table to the new one
+  return inTransaction(db, () => {
+    const nearest = new Map<number, number>();
+    const add = (rows: Array<{ chunk_id: number; distance: number }>) => {
+      for (const r of rows) if (!nearest.has(r.chunk_id)) nearest.set(r.chunk_id, r.distance);
+    };
+    const speakers = [
+      ...(options.speaker === 'user' ? ['has_user = 1'] : []),
+      ...(options.speaker === 'assistant' ? ['has_assistant = 1'] : []),
+    ];
+    const search = (table: string, vector: string, blob: Uint8Array, filters: Array<[string, SQLInputValue]>, fixed: string[]) => add(allRows(db, `
+      SELECT chunk_id, distance FROM ${table}
+      WHERE embedding MATCH ${vector} AND k = ?${[...filters.map(([sql]) => sql), ...fixed].map((f) => ` AND ${f}`).join('')}`,
+      blob, topK, ...filters.map(([, value]) => value)));
+    const project: Array<[string, SQLInputValue]> = options.projectDir ? [['project_dir = ?', options.projectDir]] : [];
 
-  return db.prepare(`
-    SELECT c.*, v.distance
-    FROM (
-      SELECT chunk_id, distance FROM ${CHUNK_VECTORS}
-      WHERE embedding MATCH ? AND k = ?${filters.map((f) => ` AND ${f}`).join('')}
-    ) v
-    JOIN chunks c ON c.chunk_id = v.chunk_id
-    ORDER BY v.distance
-  `).all(...params) as unknown as VecSearchResult[];
+    // A chunk without timestamp has ts -1: a date filter excludes it
+    const dates: Array<[string, SQLInputValue]> = from === null && to === null ? []
+      : [['ts >= ?', BigInt(Math.max(0, from ?? 0))], ...(to === null ? [] : [['ts <= ?', BigInt(to)] as [string, SQLInputValue]])];
+    // One session id can exist in several projects
+    const sessions: Array<Array<[string, SQLInputValue]>> = options.sessionId
+      ? allRows<{ id: number }>(db, 'SELECT id FROM index_sessions WHERE session_id = ?', options.sessionId).map((s) => [['session = ?', BigInt(s.id)]])
+      : [[]];
+    for (const session of sessions) {
+      search(EXCERPT_VECTORS, 'vec_int8(?)', quantize(queryEmbedding), [...project, ...session, ...dates], speakers);
+    }
+
+    if (tableExists(db, CHUNK_VECTORS)) {
+      const iso = (ms: number) => new Date(ms).toISOString();
+      search(CHUNK_VECTORS, '?', vectorBlob(queryEmbedding), [
+        ...project,
+        ...(options.sessionId ? [['session_id = ?', options.sessionId] as [string, SQLInputValue]] : []),
+        ...(dates.length > 0 ? [['timestamp >= ?', iso(Math.max(0, from ?? 0))] as [string, SQLInputValue]] : []),
+        ...(to === null ? [] : [['timestamp <= ?', iso(to)] as [string, SQLInputValue]]),
+      ], speakers);
+    }
+
+    const row = db.prepare('SELECT * FROM chunk_rows WHERE chunk_id = ?');
+    return [...nearest].sort((x, y) => x[1] - y[1]).slice(0, topK).flatMap(([id, distance]) => {
+      const chunk = row.get(id) as unknown as ChunkRow | undefined;
+      return chunk ? [{ ...chunk, distance }] : [];
+    });
+  }, 'read');
 }
 
 /**
@@ -552,7 +619,7 @@ export function searchSemantic(
  * keep their text (only chunks of archived transcripts are re-made from the archive).
  */
 export function getSessionChunks(projectDir: string, sessionId: string): TextChunkRow[] {
-  return allRows<TextChunkRow>(getDb(), 'SELECT * FROM chunks WHERE project_dir = ? AND session_id = ? AND content_text IS NOT NULL ORDER BY line_number, part', projectDir, sessionId);
+  return allRows<TextChunkRow>(getDb(), 'SELECT * FROM chunk_rows WHERE project_dir = ? AND session_id = ? AND content_text IS NOT NULL ORDER BY line_number, part', projectDir, sessionId);
 }
 
 /**
@@ -561,10 +628,10 @@ export function getSessionChunks(projectDir: string, sessionId: string): TextChu
  * caller filters them itself (regex, case-insensitive text beyond ASCII).
  */
 export function iteratePartialSessionChunks(projectDir: string, likePattern: string | null): Generator<TextChunkRow> {
-  const archived = 'session_id NOT IN (SELECT session_id FROM transcript_files WHERE project_dir = ?) AND content_text IS NOT NULL';
+  const archived = 'session_id NOT IN (SELECT session_id FROM archive_files WHERE project_dir = ?) AND content_text IS NOT NULL';
   return likePattern === null
-    ? iterateRows<TextChunkRow>(getDb(), `SELECT * FROM chunks WHERE project_dir = ? AND ${archived}`, projectDir, projectDir)
-    : iterateRows<TextChunkRow>(getDb(), `SELECT * FROM chunks WHERE project_dir = ? AND ${archived} AND content_text LIKE ? ESCAPE '\\'`, projectDir, projectDir, likePattern);
+    ? iterateRows<TextChunkRow>(getDb(), `SELECT * FROM chunk_rows WHERE project_dir = ? AND ${archived}`, projectDir, projectDir)
+    : iterateRows<TextChunkRow>(getDb(), `SELECT * FROM chunk_rows WHERE project_dir = ? AND ${archived} AND content_text LIKE ? ESCAPE '\\'`, projectDir, projectDir, likePattern);
 }
 
 /**
@@ -612,7 +679,7 @@ export function getIndexStatus(projectDir?: string): {
 
   const chunkStats = db.prepare(`
     SELECT project_dir, COUNT(*) as chunk_count
-    FROM chunks ${projectFilter}
+    FROM chunk_rows ${projectFilter}
     GROUP BY project_dir
   `).all(...params) as Array<{ project_dir: string; chunk_count: number }>;
 
@@ -659,13 +726,13 @@ export function escapeLike(value: string): string {
 export function removeCaseDuplicateArchives(onDisk: Set<string>): { transcripts: number; attachments: number } {
   const db = getDb();
   const pairs = allRows<{
-    drop_key: string; drop_dir: string; drop_session: string; drop_lines: number; drop_bytes: number;
+    drop_id: number; drop_key: string; drop_dir: string; drop_session: string; drop_lines: number; drop_bytes: number;
     keep_key: string; keep_dir: string; keep_lines: number; keep_bytes: number;
   }>(db, `
-    SELECT d.file_key AS drop_key, d.project_dir AS drop_dir, d.session_id AS drop_session, d.line_count AS drop_lines, d.archived_bytes AS drop_bytes,
+    SELECT d.file_id AS drop_id, d.file_key AS drop_key, d.project_dir AS drop_dir, d.session_id AS drop_session, d.line_count AS drop_lines, d.archived_bytes AS drop_bytes,
            k.file_key AS keep_key, k.project_dir AS keep_dir, k.line_count AS keep_lines, k.archived_bytes AS keep_bytes
-    FROM transcript_files d JOIN transcript_files k ON lower(d.file_key) = lower(k.file_key) AND d.file_key <> k.file_key
-    WHERE lower(d.file_key) IN (SELECT lower(file_key) FROM transcript_files GROUP BY lower(file_key) HAVING COUNT(*) > 1)`);
+    FROM archive_files d JOIN archive_files k ON lower(d.file_key) = lower(k.file_key) AND d.file_key <> k.file_key
+    WHERE lower(d.file_key) IN (SELECT lower(file_key) FROM archive_files GROUP BY lower(file_key) HAVING COUNT(*) > 1)`);
 
   let transcripts = 0;
   for (const p of pairs) {
@@ -675,27 +742,26 @@ export function removeCaseDuplicateArchives(onDisk: Set<string>): { transcripts:
       continue;
     }
     inTransaction(db, () => {
-      const chunkIds = allRows<{ chunk_id: number }>(db, 'SELECT chunk_id FROM chunks WHERE session_id = ? AND project_dir = ?', p.drop_session, p.drop_dir);
+      const chunkIds = allRows<{ chunk_id: number }>(db, 'SELECT chunk_id FROM chunk_rows WHERE session_id = ? AND project_dir = ?', p.drop_session, p.drop_dir);
       deleteChunkRows(db, chunkIds.map((r) => r.chunk_id));
       db.prepare('DELETE FROM index_state WHERE file_path = ?').run(p.drop_key);
       // The removed copy's chunks took the session's keys: the kept copy's were refused, index it again
       if (chunkIds.length > 0) db.prepare('DELETE FROM index_state WHERE file_path = ?').run(p.keep_key);
-      db.prepare('DELETE FROM transcript_lines WHERE file_key = ?').run(p.drop_key);
-      db.prepare('DELETE FROM transcript_files WHERE file_key = ?').run(p.drop_key);
+      deleteArchivedLines(db, p.drop_id, p.drop_key);
+      db.prepare('DELETE FROM archive_files WHERE file_id = ?').run(p.drop_id);
     });
     transcripts++;
   }
 
   const attachments = allRows<{ drop_key: string; drop_dir: string; keep_dir: string }>(db, `
     SELECT d.file_key AS drop_key, d.project_dir AS drop_dir, k.project_dir AS keep_dir
-    FROM transcript_attachments d JOIN transcript_attachments k
+    FROM attachment_rows d JOIN attachment_rows k
       ON lower(d.file_key) = lower(k.file_key) AND d.file_key <> k.file_key AND k.size >= d.size
-    WHERE lower(d.file_key) IN (SELECT lower(file_key) FROM transcript_attachments GROUP BY lower(file_key) HAVING COUNT(*) > 1)`)
+    WHERE lower(d.file_key) IN (SELECT lower(file_key) FROM attachment_rows GROUP BY lower(file_key) HAVING COUNT(*) > 1)`)
     .filter((a) => !onDisk.has(a.drop_dir) && onDisk.has(a.keep_dir));
   if (attachments.length > 0) {
     inTransaction(db, () => {
-      const remove = db.prepare('DELETE FROM transcript_attachments WHERE file_key = ?');
-      for (const a of attachments) remove.run(a.drop_key);
+      deleteAttachments(db, 'file_key', attachments.map((a) => a.drop_key));
     });
   }
 
@@ -704,6 +770,22 @@ export function removeCaseDuplicateArchives(onDisk: Set<string>): { transcripts:
     incrementalVacuum();
   }
   return { transcripts, attachments: attachments.length };
+}
+
+/** Delete the lines of a transcript, converted or not, inside the caller's transaction. */
+function deleteArchivedLines(db: Db, fileId: number, fileKey: string): void {
+  if (tableExists(db, OLD_LINES)) db.prepare(`DELETE FROM ${OLD_LINES} WHERE file_key = ?`).run(fileKey);
+  deleteLines(db, fileId);
+}
+
+/** Delete saved files by key or project, converted or not, inside the caller's transaction. */
+function deleteAttachments(db: Db, column: 'file_key' | 'project_dir', values: string[]): void {
+  for (const value of values) {
+    if (tableExists(db, OLD_ATTACHMENTS)) db.prepare(`DELETE FROM ${OLD_ATTACHMENTS} WHERE ${column} = ?`).run(value);
+    const blobs = allRows<{ blob_id: number }>(db, `SELECT blob_id FROM archive_attachments WHERE ${column} = ?`, value);
+    db.prepare(`DELETE FROM archive_attachments WHERE ${column} = ?`).run(value);
+    releaseBlobs(db, blobs.map((b) => b.blob_id));
+  }
 }
 
 /**
@@ -715,17 +797,20 @@ export function deleteProject(projectDir: string): void {
   const db = getDb();
 
   inTransaction(db, () => {
-    const chunkIds = allRows<{ chunk_id: number }>(db, 'SELECT chunk_id FROM chunks WHERE project_dir = ?', projectDir);
+    const chunkIds = allRows<{ chunk_id: number }>(db, 'SELECT chunk_id FROM chunk_rows WHERE project_dir = ?', projectDir);
     // The user confirmed deleting this project's last copy: lift the protection of partial excerpts here only
     db.exec(`DROP TRIGGER IF EXISTS ${KEEP_PARTIAL_EXCERPTS}`);
+    db.exec(`DROP TRIGGER IF EXISTS ${OLD_KEEP_PARTIAL_EXCERPTS}`);
     deleteChunkRows(db, chunkIds.map((r) => r.chunk_id));
     db.exec(KEEP_PARTIAL_EXCERPTS_TRIGGER);
-    db.prepare('DELETE FROM index_state WHERE file_path IN (SELECT file_key FROM transcript_files WHERE project_dir = ?)').run(projectDir);
-    db.prepare('DELETE FROM transcript_lines WHERE file_key IN (SELECT file_key FROM transcript_files WHERE project_dir = ?)').run(projectDir);
-    db.prepare('DELETE FROM transcript_files WHERE project_dir = ?').run(projectDir);
-    db.prepare('DELETE FROM transcript_attachments WHERE project_dir = ?').run(projectDir);
+    if (tableExists(db, OLD_CHUNKS)) db.exec(OLD_KEEP_PARTIAL_TRIGGER);
+    db.prepare('DELETE FROM index_sessions WHERE project_dir = ?').run(projectDir);
+    db.prepare('DELETE FROM index_state WHERE file_path IN (SELECT file_key FROM archive_files WHERE project_dir = ?)').run(projectDir);
+    for (const file of allRows<ArchivedFileRow>(db, 'SELECT * FROM archive_files WHERE project_dir = ?', projectDir)) deleteArchivedLines(db, file.file_id, file.file_key);
+    db.prepare('DELETE FROM archive_files WHERE project_dir = ?').run(projectDir);
+    deleteAttachments(db, 'project_dir', [projectDir]);
     db.prepare('DELETE FROM metadata WHERE key IN (?, ?)').run(PENDING_VECTORS_KEY + projectDir, INDEXED_KEY + projectDir);
-  }, 'IMMEDIATE'); // the write lock from the start: no other process writes while the protection is lifted
+  }); // the write lock from the start: no other process writes while the protection is lifted
 
   incrementalVacuum();
 }
@@ -759,7 +844,7 @@ export function getProjectChunkCount(projectDir: string): number {
     const dbPath = getDbPath();
     if (!existsSync(dbPath)) return 0;
     const db = getDb();
-    const row = db.prepare('SELECT COUNT(*) as cnt FROM chunks WHERE project_dir = ?').get(projectDir) as { cnt: number } | undefined;
+    const row = db.prepare('SELECT COUNT(*) as cnt FROM chunk_rows WHERE project_dir = ?').get(projectDir) as { cnt: number } | undefined;
     return row?.cnt ?? 0;
   } catch {
     return 0;

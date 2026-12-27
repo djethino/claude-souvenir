@@ -1,4 +1,6 @@
 node_modules/
+# Bundle made by npm test
+test-dist/
 # Output of the former tsc build, replaced by the committed dist/ bundle
 build/
 .claude/

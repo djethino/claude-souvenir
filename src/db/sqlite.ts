@@ -61,9 +61,11 @@ export function openDatabase(dbPath: string, label: string): Db {
   const db = new DatabaseSync(dbPath, { allowExtension: true });
   db.loadExtension(sqliteVecPath());
 
-  // WAL for concurrent readers; wait up to 5s if another process holds the write lock (avoids SQLITE_BUSY)
-  db.exec('PRAGMA journal_mode = WAL');
+  // Wait up to 5s if another process holds the lock (avoids SQLITE_BUSY). First of all: switching to WAL
+  // already needs the lock, held by another process repairing the log of a killed one
   db.exec('PRAGMA busy_timeout = 5000');
+  // WAL for concurrent readers
+  db.exec('PRAGMA journal_mode = WAL');
   // A checkpoint blocked by another process's reader lets the WAL grow (GBs after a migration) and SQLite
   // never shrinks it on its own: cap it at 64 MB, applied at the first commit after a complete checkpoint
   db.exec('PRAGMA journal_size_limit = 67108864');
@@ -79,17 +81,32 @@ export function openDatabase(dbPath: string, label: string): Db {
   return db;
 }
 
-/** Run fn inside a transaction: committed if it returns, rolled back if it throws. */
-export function inTransaction<T>(db: Db, fn: () => T, mode: 'DEFERRED' | 'IMMEDIATE' = 'DEFERRED'): T {
-  // IMMEDIATE takes the write lock at once: what fn reads cannot change before it writes
-  db.exec(`BEGIN ${mode}`);
+/**
+ * Run fn inside a transaction: committed if it returns, rolled back if it throws. The write lock is
+ * taken at once: what fn reads cannot change before it writes (SQLite refuses such a write without
+ * waiting). 'read' is for a fn that only reads: it sees one state of the database and blocks nobody.
+ */
+export function inTransaction<T>(db: Db, fn: () => T, mode: 'write' | 'read' = 'write'): T {
+  db.exec(mode === 'write' ? 'BEGIN IMMEDIATE' : 'BEGIN');
   try {
     const result = fn();
     db.exec('COMMIT');
     return result;
   } catch (err) {
-    db.exec('ROLLBACK');
+    rollback(db);
     throw err;
+  }
+}
+
+/**
+ * Roll back after an error. SQLite has already done it for some errors (a full disk): the
+ * "no transaction is active" it then answers must not hide the error that matters.
+ */
+export function rollback(db: Db): void {
+  try {
+    db.exec('ROLLBACK');
+  } catch (err) {
+    if (!(err instanceof Error && /no transaction is active/i.test(err.message))) throw err;
   }
 }
 
