@@ -48,7 +48,8 @@ const PAUSE_MS = 120;
 /** Free space inside the file worth giving back (new conversations reuse less than that). */
 const RECLAIM_BYTES = 64 * 1024 * 1024;
 
-const GUARD = 'souvenir was updated: restart Claude Code to use it in this session';
+/** What an older souvenir still running gets, as the name of a missing table. */
+export const RESTART_MESSAGE = 'souvenir was updated: restart Claude Code to use it in this session';
 const GUARDED_NAMES = ['transcript_files', 'transcript_lines', 'transcript_attachments', 'chunks'];
 
 /** Whether the database still has the tables of a souvenir before 0.8.0 under their own names. */
@@ -58,7 +59,7 @@ export function hasOldTables(db: Db): boolean {
 
 /** Make an older souvenir still running in another session fail with a clear message. */
 function guardOldNames(db: Db): void {
-  for (const name of GUARDED_NAMES) db.exec(`CREATE VIEW IF NOT EXISTS ${name} AS SELECT * FROM "${GUARD}"`);
+  for (const name of GUARDED_NAMES) db.exec(`CREATE VIEW IF NOT EXISTS ${name} AS SELECT * FROM "${RESTART_MESSAGE}"`);
 }
 
 /** Create the compact tables, for a new database or beside the old tables set aside. */

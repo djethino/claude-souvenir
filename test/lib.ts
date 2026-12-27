@@ -3,6 +3,8 @@ export { getDb, closeDb, deleteProject, searchSemantic } from '../src/db/store.j
 export { handleSouvenirIndex } from '../src/tools/index-mgmt.js';
 export { conversionNote, busyAdvice } from '../src/tools/compact-notice.js';
 export { compactStorage, compactProgress } from '../src/db/compact.js';
+export { getDocsDb, closeDocsDb, searchDocsSemantic, insertDocChunks } from '../src/docs/store.js';
+export { DOCS_CREATE_TABLES } from '../src/docs/schema.js';
 export { inTransaction, openDatabase } from '../src/db/sqlite.js';
 export { SCHEMA_5_TABLES, createChunkVectorsTable } from '../src/db/schema.js';
 export { prepareLines, readBlockLines } from '../src/archive/blocks.js';

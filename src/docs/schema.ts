@@ -7,8 +7,9 @@
  * 3: vectors moved to doc_chunk_vectors (category / file filter metadata), embedding identity.
  * 4: chunks no longer truncated (a long block is cut into chunks that fit the embedding window, a
  *    long line into parts: part column); the embedded text (location + lines) is not stored.
+ * 5: vectors in 8 bits per dimension (see db/vectors.ts), in doc_vectors.
  */
-export const DOCS_SCHEMA_VERSION = 4;
+export const DOCS_SCHEMA_VERSION = 5;
 
 /** The doc_chunks table (see DOCS_SCHEMA_VERSION 4). */
 export function docChunksTableSql(name: string): string {
@@ -77,20 +78,20 @@ export const DOCS_CREATE_TABLES = `
   CREATE INDEX IF NOT EXISTS idx_snapshots_created ON doc_snapshots(created_at);
 `;
 
-/** Vector table of schema 2 (no filter columns), migrated into DOC_CHUNK_VECTORS. */
-export const LEGACY_DOCS_VEC_TABLE = 'vec_doc_chunks';
+/** Vector tables of schemas 3-4 and 2 (4 bytes per dimension), moved into DOC_VECTORS. */
+export const OLD_DOC_VECTOR_TABLES = ['doc_chunk_vectors', 'vec_doc_chunks'];
 
-export const DOC_CHUNK_VECTORS = 'doc_chunk_vectors';
+export const DOC_VECTORS = 'doc_vectors';
 
 /**
  * sqlite-vec table for doc embeddings, created once the embedding size is known. The search
  * filters are metadata columns so that sqlite-vec applies them during the KNN.
  */
-export function createDocChunkVectorsTable(dimensions: number): string {
-  return `CREATE VIRTUAL TABLE ${DOC_CHUNK_VECTORS} USING vec0 (
+export function createDocVectorsTable(dimensions: number): string {
+  return `CREATE VIRTUAL TABLE ${DOC_VECTORS} USING vec0 (
     chunk_id INTEGER PRIMARY KEY,
     category TEXT,
     file_path TEXT,
-    embedding float[${dimensions}] distance_metric=cosine
+    embedding int8[${dimensions}] distance_metric=cosine
   );`;
 }

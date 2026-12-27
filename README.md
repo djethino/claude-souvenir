@@ -306,7 +306,7 @@ All plugin data lives under `.claude/ASymptOmatik/`, the shared namespace for AS
 
 ### Vector index
 
-- Vectors live in sqlite-vec tables (`excerpt_vectors`, `doc_chunk_vectors`) with cosine distance. Those of conversations are stored with one byte per dimension instead of four: four times smaller and faster to search, for nearly the same results. Search filters are columns of the vector table (project as a partition key; session, speaker, timestamp, category, file as metadata), so sqlite-vec applies them while selecting the nearest vectors.
+- Vectors live in sqlite-vec tables (`excerpt_vectors`, `doc_vectors`) with cosine distance. They are stored with one byte per dimension instead of four: four times smaller and faster to search, for nearly the same results. Search filters are columns of the vector table (project as a partition key; session, speaker, timestamp, category, file as metadata), so sqlite-vec applies them while selecting the nearest vectors.
 - Each index records the **embedding identity** it was built with (provider, model, vector size, prefixes). Searches and incremental indexing check it, so vectors from different models are never mixed.
 - Vector size is measured from the model at startup, not configured.
 - A chunk of an archived transcript stores no text: the lines of its exchange (`line_number` to `end_line`), its position in the exchange's text (`text_start`, `text_end`) and the version of the chunker that cut it (`text_format`). Its text is cut again from the archive when a search returns it; a chunk cut by another chunker version asks for a rebuild instead of showing wrong text. Chunks of partial sessions keep their text (`content_text`): it is their only copy.

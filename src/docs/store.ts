@@ -1,15 +1,17 @@
-import type { SQLInputValue } from 'node:sqlite';
+import type { SQLInputValue, StatementSync } from 'node:sqlite';
 import { existsSync, statSync as fsStatSync } from 'fs';
 import { join } from 'path';
 import { logger } from '../utils/logger.js';
-import { type Db, openDatabase, inTransaction, vectorBlob, getRow, allRows } from '../db/sqlite.js';
+import { type Db, openDatabase, inTransaction, getRow, allRows } from '../db/sqlite.js';
 import {
-  IndexMismatchError, assertSameIdentity, deleteOrphanVectors, getStoredIdentity, migrateLegacyIdentity,
+  IndexMismatchError, assertSameIdentity, getStoredIdentity, migrateLegacyIdentity,
   setStoredIdentity, tableExists, vectorTableDimensions,
 } from '../db/identity.js';
+import { RESTART_MESSAGE } from '../db/compact.js';
+import { quantize } from '../db/vectors.js';
 import type { EmbeddingIdentity } from '../embedding/provider.js';
 import {
-  DOCS_CREATE_TABLES, DOCS_SCHEMA_VERSION, DOC_CHUNK_VECTORS, LEGACY_DOCS_VEC_TABLE, createDocChunkVectorsTable, docChunksTableSql,
+  DOCS_CREATE_TABLES, DOCS_SCHEMA_VERSION, DOC_VECTORS, OLD_DOC_VECTOR_TABLES, createDocVectorsTable, docChunksTableSql,
 } from './schema.js';
 
 export type DocCategory = 'doc' | 'code' | 'config';
@@ -108,9 +110,16 @@ export function getDocsDb(projectRoot: string): Db {
   try {
     db.exec(DOCS_CREATE_TABLES);
     migrateLegacyIdentity(db);
-    migrateLegacyDocVectors(db);
     migrateDocChunksTable(db);
+    migrateOldDocVectors(db);
 
+    // The copies of the migrations freed the old tables' pages: give the space back. The version is
+    // written last, so that the next opening does it when this process stops before the end.
+    const version = getRow<{ value: string }>(db, "SELECT value FROM metadata WHERE key = 'schema_version'")?.value;
+    if (version !== String(DOCS_SCHEMA_VERSION)) {
+      db.exec('PRAGMA incremental_vacuum');
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    }
     db.prepare('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)').run(
       'schema_version',
       String(DOCS_SCHEMA_VERSION),
@@ -128,44 +137,54 @@ export function getDocsDb(projectRoot: string): Db {
 }
 
 /**
- * Schema 2 kept doc vectors in vec_doc_chunks without filter columns. Move them into
- * doc_chunk_vectors in one transaction (vec0 tables cannot be renamed).
+ * Move the vectors of an older schema into doc_vectors, in one transaction: each chunk keeps its
+ * vector, and the old table goes. A view then takes its name, so that an older souvenir still
+ * running in another session fails instead of indexing files into a table nobody reads.
  */
-function migrateLegacyDocVectors(db: Db): void {
-  if (!tableExists(db, LEGACY_DOCS_VEC_TABLE)) return;
+function migrateOldDocVectors(db: Db): void {
+  const oldTables = () => OLD_DOC_VECTOR_TABLES.filter((table) => tableExists(db, table));
+  if (oldTables().length === 0) return;
 
-  const legacyDims = vectorTableDimensions(db, LEGACY_DOCS_VEC_TABLE);
-  const currentDims = tableExists(db, DOC_CHUNK_VECTORS) ? vectorTableDimensions(db, DOC_CHUNK_VECTORS) : null;
+  const started = Date.now();
   let moved = 0;
-
+  // Write lock first, then look again: another process may have moved them meanwhile
   inTransaction(db, () => {
-    if (currentDims !== null && currentDims !== legacyDims) {
-      logger.warn(`Dropping ${LEGACY_DOCS_VEC_TABLE} (${legacyDims}d): incompatible with ${DOC_CHUNK_VECTORS} (${currentDims}d)`);
-    } else {
-      if (currentDims === null) db.exec(createDocChunkVectorsTable(legacyDims));
-      const legacyVector = db.prepare(`SELECT embedding FROM ${LEGACY_DOCS_VEC_TABLE} WHERE chunk_id = ?`);
-      const alreadyMoved = db.prepare(`SELECT chunk_id FROM ${DOC_CHUNK_VECTORS} WHERE chunk_id = ?`);
-      const insert = db.prepare(`INSERT INTO ${DOC_CHUNK_VECTORS} (chunk_id, category, file_path, embedding) VALUES (?, ?, ?, ?)`);
-      const chunks = allRows<{ chunk_id: number; category: string; file_path: string }>(
-        db, 'SELECT chunk_id, category, file_path FROM doc_chunks ORDER BY chunk_id',
-      );
-      for (const c of chunks) {
-        const id = BigInt(c.chunk_id);
-        const vector = legacyVector.get(id) as { embedding: Uint8Array } | undefined;
-        if (!vector || alreadyMoved.get(id)) continue;
-        insert.run(id, c.category, c.file_path, vector.embedding);
+    for (const table of oldTables()) moved += moveDocVectors(db, table);
+    db.exec(`CREATE VIEW IF NOT EXISTS ${OLD_DOC_VECTOR_TABLES[0]} AS SELECT * FROM "${RESTART_MESSAGE}"`);
+  });
+  logger.info(`Moved ${moved} doc vectors to ${DOC_VECTORS} in ${Date.now() - started} ms`);
+}
+
+/** Move one old vector table into doc_vectors and drop it. Returns how many vectors moved. */
+function moveDocVectors(db: Db, table: string): number {
+  const identity = getStoredIdentity(db);
+  const dimensions = vectorTableDimensions(db, table);
+  let moved = 0;
+  if (identity && identity.dimensions !== dimensions) {
+    // Written by an older version with other settings: not comparable with the current index
+    logger.warn(`Dropping ${table} (${dimensions}d): incompatible with the current index (${identity.dimensions}d)`);
+  } else {
+    if (!tableExists(db, DOC_VECTORS)) db.exec(createDocVectorsTable(dimensions));
+    const oldVector = db.prepare(`SELECT embedding FROM ${table} WHERE chunk_id = ?`);
+    const existing = db.prepare(`SELECT 1 FROM ${DOC_VECTORS} WHERE chunk_id = ?`);
+    const insert = insertDocVector(db);
+    for (const c of allRows<{ chunk_id: number; category: string; file_path: string }>(db, 'SELECT chunk_id, category, file_path FROM doc_chunks')) {
+      const id = BigInt(c.chunk_id);
+      const vector = oldVector.get(id) as { embedding: Uint8Array } | undefined;
+      if (!vector) continue;
+      if (!existing.get(id)) {
+        insert.run(id, c.category, c.file_path, quantize(new Float32Array(vector.embedding.slice().buffer)));
         moved++;
       }
-      const orphans = deleteOrphanVectors(db, DOC_CHUNK_VECTORS, 'doc_chunks');
-      if (orphans > 0) logger.info(`Deleted ${orphans} doc vectors of chunks that no longer exist`);
+      if (!existing.get(id)) throw new Error(`souvenir: the vector of doc chunk ${id} was not moved: nothing changed`);
     }
-    db.exec(`DROP TABLE ${LEGACY_DOCS_VEC_TABLE}`);
-  });
+  }
+  db.exec(`DROP TABLE ${table}`);
+  return moved;
+}
 
-  // The copy went through the WAL and freed the old table's pages: give the space back
-  db.exec('PRAGMA incremental_vacuum');
-  db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-  logger.info(`Moved ${moved} doc vectors from ${LEGACY_DOCS_VEC_TABLE} to ${DOC_CHUNK_VECTORS}`);
+function insertDocVector(db: Db): StatementSync {
+  return db.prepare(`INSERT INTO ${DOC_VECTORS} (chunk_id, category, file_path, embedding) VALUES (?, ?, ?, vec_int8(?))`);
 }
 
 /**
@@ -192,7 +211,6 @@ function migrateDocChunksTable(db: Db): void {
     return true;
   });
   if (!migrated) return;
-  db.exec('PRAGMA incremental_vacuum');
   logger.info(`Doc chunks table migrated to schema ${DOCS_SCHEMA_VERSION}: every file will be indexed again`);
 }
 
@@ -213,12 +231,12 @@ export function prepareDocsVectorIndex(
 
   inTransaction(db, () => {
     if (options.resetAll) {
-      if (tableExists(db, DOC_CHUNK_VECTORS)) db.exec(`DROP TABLE ${DOC_CHUNK_VECTORS}`);
+      if (tableExists(db, DOC_VECTORS)) db.exec(`DROP TABLE ${DOC_VECTORS}`);
       db.prepare('DELETE FROM doc_chunks').run();
       db.prepare('DELETE FROM doc_sections').run();
       db.prepare('DELETE FROM doc_index_state').run();
     }
-    if (!tableExists(db, DOC_CHUNK_VECTORS)) db.exec(createDocChunkVectorsTable(identity.dimensions));
+    if (!tableExists(db, DOC_VECTORS)) db.exec(createDocVectorsTable(identity.dimensions));
     setStoredIdentity(db, identity);
   });
 }
@@ -227,7 +245,7 @@ export function prepareDocsVectorIndex(
 export function assertDocsSearchable(projectRoot: string, identity: EmbeddingIdentity): void {
   const db = getDocsDb(projectRoot);
   const stored = getStoredIdentity(db);
-  if (!stored || !tableExists(db, DOC_CHUNK_VECTORS)) {
+  if (!stored || !tableExists(db, DOC_VECTORS)) {
     throw new IndexMismatchError('No docs index found. Add sources with souvenir_docs action="add", then action="build".');
   }
   assertSameIdentity(stored, identity, 'docs', DOCS_REBUILD_HINT);
@@ -314,10 +332,7 @@ export function insertDocChunks(
     VALUES (@file_path, @category, @content_text, @start_line, @end_line, @part, @section_path, @file_modified)
   `);
 
-  const insertVec = db.prepare(`
-    INSERT INTO ${DOC_CHUNK_VECTORS} (chunk_id, category, file_path, embedding)
-    VALUES (?, ?, ?, ?)
-  `);
+  const insertVec = insertDocVector(db);
 
   let inserted = 0;
 
@@ -337,7 +352,7 @@ export function insertDocChunks(
 
       if (result.changes > 0) {
         // sqlite-vec only accepts integer primary keys: a JS number binds as REAL, BigInt as INTEGER
-        insertVec.run(BigInt(result.lastInsertRowid), chunk.category, chunk.file_path, vectorBlob(embeddings[i]));
+        insertVec.run(BigInt(result.lastInsertRowid), chunk.category, chunk.file_path, quantize(embeddings[i]));
         inserted++;
       }
     }
@@ -408,15 +423,15 @@ export function searchDocsSemantic(
   assertDocsSearchable(projectRoot, identity);
   const db = getDocsDb(projectRoot);
   const filters: string[] = [];
-  const params: SQLInputValue[] = [vectorBlob(queryEmbedding), options.topK || 10];
+  const params: SQLInputValue[] = [quantize(queryEmbedding), options.topK || 10];
   if (options.category) { filters.push('category = ?'); params.push(options.category); }
   if (options.filePath) { filters.push('file_path = ?'); params.push(options.filePath); }
 
   return db.prepare(`
     SELECT c.*, v.distance
     FROM (
-      SELECT chunk_id, distance FROM ${DOC_CHUNK_VECTORS}
-      WHERE embedding MATCH ? AND k = ?${filters.map((f) => ` AND ${f}`).join('')}
+      SELECT chunk_id, distance FROM ${DOC_VECTORS}
+      WHERE embedding MATCH vec_int8(?) AND k = ?${filters.map((f) => ` AND ${f}`).join('')}
     ) v
     JOIN doc_chunks c ON c.chunk_id = v.chunk_id
     ORDER BY v.distance
@@ -456,8 +471,8 @@ export function clearDocFile(projectRoot: string, filePath: string): void {
     const chunkIds = db.prepare('SELECT chunk_id FROM doc_chunks WHERE file_path = ?')
       .all(filePath) as Array<{ chunk_id: number }>;
 
-    if (tableExists(db, DOC_CHUNK_VECTORS)) {
-      const deleteVector = db.prepare(`DELETE FROM ${DOC_CHUNK_VECTORS} WHERE chunk_id = ?`);
+    if (tableExists(db, DOC_VECTORS)) {
+      const deleteVector = db.prepare(`DELETE FROM ${DOC_VECTORS} WHERE chunk_id = ?`);
       for (const { chunk_id } of chunkIds) {
         deleteVector.run(BigInt(chunk_id));
       }
@@ -473,7 +488,7 @@ export function clearAllDocs(projectRoot: string): void {
   const db = getDocsDb(projectRoot);
 
   inTransaction(db, () => {
-    if (tableExists(db, DOC_CHUNK_VECTORS)) db.prepare(`DELETE FROM ${DOC_CHUNK_VECTORS}`).run();
+    if (tableExists(db, DOC_VECTORS)) db.prepare(`DELETE FROM ${DOC_VECTORS}`).run();
     db.prepare('DELETE FROM doc_chunks').run();
     db.prepare('DELETE FROM doc_sections').run();
     db.prepare('DELETE FROM doc_index_state').run();

@@ -14,6 +14,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   lib.closeDb();
+  lib.closeDocsDb();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -155,6 +156,49 @@ test('Claude is told about the conversion while it goes on, never afterwards', a
   assert.equal(lib.conversionNote('souvenir_tree'), null);
   assert.match(lib.conversionNote('souvenir_read'), /Nothing is missing/);
   assert.equal(lib.conversionNote('souvenir_read'), null); // once per session
+});
+
+test('the vectors of project files are converted once, snapshots and search kept', () => {
+  const folder = join(dir, '.claude', 'ASymptOmatik', 'souvenir');
+  mkdirSync(folder, { recursive: true });
+  const old = lib.openDatabase(join(folder, 'docs.db'), 'test');
+  old.exec(lib.DOCS_CREATE_TABLES);
+  old.exec('CREATE VIRTUAL TABLE doc_chunk_vectors USING vec0 (chunk_id INTEGER PRIMARY KEY, category TEXT, file_path TEXT, embedding float[8] distance_metric=cosine)');
+  const identity = { provider: 'ollama', model: 'm', dimensions: 8, documentPrefix: '', queryPrefix: '' };
+  old.prepare("INSERT INTO metadata VALUES ('embedding_identity', ?)").run(JSON.stringify(identity));
+  old.exec("INSERT INTO doc_snapshots (file_path, content, content_hash, file_size) VALUES ('a.md', 'before', 'h', 6)");
+  const vector = (i) => Float32Array.from({ length: 8 }, (_, k) => component(i, k));
+  const row = (i) => ({ file_path: `f${i % 9}.md`, category: i % 2 ? 'doc' : 'code', content_text: `text ${i}`, start_line: i, end_line: i, part: 0, section_path: null, file_modified: 't' });
+  for (let i = 1; i <= 1500; i++) {
+    const c = row(i);
+    old.prepare('INSERT INTO doc_chunks (chunk_id, file_path, category, content_text, start_line, end_line, part, file_modified) VALUES (?, ?, ?, ?, ?, ?, 0, ?)').run(i, c.file_path, c.category, c.content_text, i, i, 't');
+    old.prepare('INSERT INTO doc_chunk_vectors VALUES (?, ?, ?, ?)').run(BigInt(i), c.category, c.file_path, new Uint8Array(vector(i).buffer));
+  }
+  old.close();
+
+  const pages = () => lib.getDocsDb(dir).prepare('PRAGMA page_count').get().page_count;
+  const before = readFileSync(join(folder, 'docs.db')).length / 4096;
+  assert.ok(pages() < before);
+  assert.equal(lib.getDocsDb(dir).prepare('PRAGMA freelist_count').get().freelist_count, 0);
+  // Stopped before the space was given back: the next opening does it
+  lib.getDocsDb(dir).exec("UPDATE metadata SET value = '4' WHERE key = 'schema_version'; CREATE TABLE filler (x); INSERT INTO filler VALUES (zeroblob(9000000)); DROP TABLE filler");
+  lib.closeDocsDb();
+  assert.ok(pages() < before);
+  lib.closeDocsDb();
+
+  const nearest = (i, options) => lib.searchDocsSemantic(dir, identity, vector(i), { topK: 5, ...options }).map((r) => r.chunk_id);
+  for (let open = 0; open < 2; open++) {
+    const db = lib.getDocsDb(dir);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM doc_vectors').get().n, 1500);
+    assert.ok(!tables(db).some((t) => t.startsWith('doc_chunk_vectors')));
+    assert.throws(() => db.prepare('SELECT * FROM doc_chunk_vectors'), /restart Claude Code/);
+    assert.equal(db.prepare('SELECT content FROM doc_snapshots').get().content, 'before');
+    for (const i of [1, 77, 1500]) assert.equal(nearest(i)[0], i);
+    assert.ok(nearest(77, { category: 'code' }).every((id) => id % 2 === 0));
+    lib.closeDocsDb();
+  }
+  assert.equal(lib.insertDocChunks(dir, [row(2000)], [vector(2000)]), 1);
+  assert.equal(lib.searchDocsSemantic(dir, identity, vector(2000), { topK: 1 })[0].content_text, 'text 2000');
 });
 
 test('a full disk is reported as such', () => {
