@@ -1,6 +1,11 @@
 /** What the tests use of the sources, bundled by scripts/test.mjs. */
 export { getDb, closeDb, deleteProject, searchSemantic } from '../src/db/store.js';
 export { handleSouvenirIndex } from '../src/tools/index-mgmt.js';
+export { handleSouvenirSearch } from '../src/tools/search.js';
+export { buildInstructions, MAX_INSTRUCTIONS } from '../src/instructions.js';
+export { buildDocsIndex } from '../src/docs/indexer.js';
+export { getConfig } from '../src/config.js';
+export { disposeSingletonProvider, getOrCreateProvider } from '../src/tools/helpers.js';
 export { conversionNote, busyAdvice } from '../src/tools/compact-notice.js';
 export { compactStorage, compactProgress } from '../src/db/compact.js';
 export { getDocsDb, closeDocsDb, searchDocsSemantic, insertDocChunks } from '../src/docs/store.js';

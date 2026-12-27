@@ -3,6 +3,7 @@
 import { McpServer, type CallToolResult, type InputRequiredResult } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
+import { buildInstructions } from './instructions.js';
 import { logger } from './utils/logger.js';
 import { handleSouvenirSearch } from './tools/search.js';
 import { handleSouvenirRead } from './tools/read.js';
@@ -24,18 +25,7 @@ import { closeDocsDb } from './docs/store.js';
 /** Injected from package.json by scripts/build.mjs. */
 declare const __SOUVENIR_VERSION__: string;
 
-/** Read by Claude at the start of every session (MCP server instructions): when to reach for souvenir. */
-const INSTRUCTIONS = `souvenir searches this user's past Claude Code conversations and the project's indexed files. It archives every session in full, so sessions stay searchable and readable after Claude Code deletes its own transcripts (after 30 days by default).
-
-- When the user refers to earlier work ("like we did for X", "as decided last time", "the previous version"), search with souvenir_search before asking them or looking elsewhere, then souvenir_read around_uuid for the full context.
-- After a context compaction, when the summary lacks a detail (a decision, an error message, a value), find it in the current session (souvenir_search with session_id "current") instead of asking the user to repeat it.
-- For an overview of a directory, use souvenir_tree rather than chains of ls/find/Glob: one call, noise hidden, with line counts (show_lines), recent changes (show_modified) and an extension filter (pattern).
-- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (set up per project, on request: "list" shows them; nothing added means no snapshots); while Claude Code works, they are snapshotted at most every ~30 s, kept 3 days. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike a git checkout, which discards uncommitted work for good.
-- For work done in another project, search with project "all" (souvenir_projects lists them).
-- To learn why some code or a commit changed, search the commit hash or the file name in the conversations: the session that made the change holds the reason.
-- Past sessions are also resources (souvenir://session/<session_id>) that the user can cite with @; the @ list holds the 50 most recent of the project, souvenir_sessions lists them all, page by page.`;
-
-const server = new McpServer({ name: 'souvenir', version: __SOUVENIR_VERSION__ }, { instructions: INSTRUCTIONS });
+const server = new McpServer({ name: 'souvenir', version: __SOUVENIR_VERSION__ }, { instructions: buildInstructions() });
 
 /** Tools that change nothing: Claude Code runs their calls in parallel with other read-only calls. */
 const READ_ONLY = { readOnlyHint: true } as const;
@@ -88,7 +78,9 @@ Sources:
 - "transcripts" (default): past conversations.
 - "code": semantic search through indexed code — finds patterns by meaning, not just by string. Use Grep for exact literal matches, use this for conceptual queries ("find error handling", "where is auth checked", "deprecated patterns", "fallback logic").
 - "docs": indexed documentation. "config": indexed config files.
-- "project": all indexed project files (docs+code+config). "all": transcripts + project files.
+- "project": all indexed project files (docs+code+config).
+- "all": conversations, then project files, in two separate lists (their scores do not compare).
+Indexed files are always those of the current project, whatever "project", session, role and date filters say: these only apply to conversations.
 
 Results include session_id + entry_uuid (transcripts) or file_path + line range (docs). Cross-reference hints show matches in the other source when available.
 
@@ -97,15 +89,15 @@ Workflow: souvenir_search → souvenir_read around_uuid for full context.`,
     inputSchema: z.object({
       query: z.string().describe('What you are looking for. Works with natural language, exact terms, function names, error messages — hybrid mode handles all of these.'),
       mode: z.enum(['text', 'semantic', 'hybrid']).optional().describe('Default: "hybrid" (text + semantic combined). Use "text" only for regex patterns. Use "semantic" for pure meaning-based search.'),
-      source: z.enum(['transcripts', 'docs', 'code', 'config', 'project', 'all']).optional().describe('Default: "transcripts". Use "all" to search conversations AND project files together. Use "project" for indexed files only.'),
-      project: z.string().optional().describe('Project directory name (e.g. "D--projet-claude-plugins") or path. Default: current project. Use "all" for all projects.'),
+      source: z.enum(['transcripts', 'docs', 'code', 'config', 'project', 'all']).optional().describe('Default: "transcripts". Use "all" to search conversations AND the indexed files of the current project. Use "project" for indexed files only.'),
+      project: z.string().optional().describe('Whose conversations to search: project directory name (e.g. "D--projet-claude-plugins") or path. Default: current project. Use "all" for all projects.'),
       session_id: z.string().optional().describe('Limit search to a specific session UUID. Use "current" to auto-resolve the most recent session.'),
       role: z.enum(['user', 'assistant', 'both']).optional().describe('Filter by message role. Default: "both".'),
       date_from: z.string().optional().describe('ISO date string. Only search entries after this date.'),
       date_to: z.string().optional().describe('ISO date string. Only search entries before this date.'),
       include_subagents: z.boolean().optional().describe('Also search subagent/sidechain transcripts. Default: false.'),
-      max_results: z.number().int().min(1).max(50).optional().describe('Maximum results to return. Default: 10.'),
-      offset: z.number().int().min(0).optional().describe('Skip first N results for pagination. Default: 0.'),
+      max_results: z.number().int().min(1).max(50).optional().describe('Maximum results to return (for each list with source="all"). Default: 10.'),
+      offset: z.number().int().min(0).optional().describe('Skip first N results (of each list with source="all") for pagination. Default: 0.'),
       case_sensitive: z.boolean().optional().describe('For text mode: case-sensitive matching. Default: false.'),
       regex: z.boolean().optional().describe('For text mode: treat query as regex pattern. Default: false.'),
     }),

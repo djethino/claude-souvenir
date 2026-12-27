@@ -26,4 +26,4 @@ Inform the user they can now search with:
 - `souvenir_search source="docs" query="..."` — search documentation
 - `souvenir_search source="code" query="..."` — search code
 - `souvenir_search source="project" query="..."` — search all project files
-- `souvenir_search source="all" query="..."` — search everything (transcripts + project)
+- `souvenir_search source="all" query="..."` — search conversations, then the project files (two lists)

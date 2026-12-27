@@ -43,14 +43,27 @@ function sqliteVecPath(): string {
 }
 
 /**
+ * node:sqlite, required lazily so that an unsupported Node.js version gets a clear error instead of
+ * a module resolution failure at startup.
+ */
+function sqlite(): typeof import('node:sqlite') {
+  assertNodeVersion();
+  return createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+}
+
+/** Open an existing database to read ordinary tables: no sqlite-vec, nothing written. */
+export function openReadOnly(dbPath: string): Db {
+  const { DatabaseSync } = sqlite();
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  db.exec('PRAGMA busy_timeout = 1000');
+  return db;
+}
+
+/**
  * Open a SQLite database with sqlite-vec loaded, WAL, a busy timeout and incremental auto-vacuum.
- *
- * node:sqlite is required lazily so that an unsupported Node.js version gets a clear error
- * instead of a module resolution failure at startup.
  */
 export function openDatabase(dbPath: string, label: string): Db {
-  assertNodeVersion();
-  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+  const { DatabaseSync } = sqlite();
 
   const dir = dirname(dbPath);
   if (!existsSync(dir)) {
@@ -59,6 +72,16 @@ export function openDatabase(dbPath: string, label: string): Db {
 
   logger.info(`Opening ${label} database at ${dbPath}`);
   const db = new DatabaseSync(dbPath, { allowExtension: true });
+  try {
+    configure(db, label);
+  } catch (err) {
+    db.close(); // an unreadable file must not stay open (Windows then refuses to move or delete it)
+    throw err;
+  }
+  return db;
+}
+
+function configure(db: Db, label: string): void {
   db.loadExtension(sqliteVecPath());
 
   // Wait up to 5s if another process holds the lock (avoids SQLITE_BUSY). First of all: switching to WAL
@@ -77,8 +100,6 @@ export function openDatabase(dbPath: string, label: string): Db {
     db.exec('VACUUM');
     logger.info(`${label} database: enabled incremental auto_vacuum (one-time migration)`);
   }
-
-  return db;
 }
 
 /**

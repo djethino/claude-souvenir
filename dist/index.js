@@ -36199,48 +36199,6 @@ var StdioServerTransport = class {
   }
 };
 
-// src/utils/logger.ts
-var LEVELS = {
-  debug: 0,
-  info: 1,
-  warn: 2,
-  error: 3
-};
-var currentLevel = process.env.SOUVENIR_LOG_LEVEL || "warn";
-function shouldLog(level) {
-  return LEVELS[level] >= LEVELS[currentLevel];
-}
-function formatMessage(level, ...args) {
-  const timestamp = (/* @__PURE__ */ new Date()).toISOString().slice(11, 23);
-  const prefix = `[souvenir${timestamp} ${level.toUpperCase()}]`;
-  const message = args.map((a) => typeof a === "string" ? a : a instanceof Error ? a.message : JSON.stringify(a)).join(" ");
-  return `${prefix} ${message}`;
-}
-var logger = {
-  debug(...args) {
-    if (shouldLog("debug")) console.error(formatMessage("debug", ...args));
-  },
-  info(...args) {
-    if (shouldLog("info")) console.error(formatMessage("info", ...args));
-  },
-  warn(...args) {
-    if (shouldLog("warn")) console.error(formatMessage("warn", ...args));
-  },
-  error(...args) {
-    if (shouldLog("error")) console.error(formatMessage("error", ...args));
-  },
-  setLevel(level) {
-    currentLevel = level;
-  }
-};
-
-// src/archive/store.ts
-import { inflateRawSync } from "zlib";
-
-// src/db/store.ts
-import { existsSync as existsSync2, statSync as fsStatSync } from "fs";
-import { isAbsolute as isAbsolute2, relative, sep } from "path";
-
 // src/utils/paths.ts
 import { homedir } from "os";
 import { join } from "path";
@@ -36303,6 +36261,590 @@ function resolveProjectDir(project) {
 }
 function getProjectTranscriptDir(projectDir) {
   return join(getProjectsDir(), projectDir);
+}
+
+// src/config.ts
+import { existsSync } from "fs";
+import { join as join2 } from "path";
+
+// src/utils/logger.ts
+var LEVELS = {
+  debug: 0,
+  info: 1,
+  warn: 2,
+  error: 3
+};
+var currentLevel = process.env.SOUVENIR_LOG_LEVEL || "warn";
+function shouldLog(level) {
+  return LEVELS[level] >= LEVELS[currentLevel];
+}
+function formatMessage(level, ...args) {
+  const timestamp = (/* @__PURE__ */ new Date()).toISOString().slice(11, 23);
+  const prefix = `[souvenir${timestamp} ${level.toUpperCase()}]`;
+  const message = args.map((a) => typeof a === "string" ? a : a instanceof Error ? a.message : JSON.stringify(a)).join(" ");
+  return `${prefix} ${message}`;
+}
+var logger = {
+  debug(...args) {
+    if (shouldLog("debug")) console.error(formatMessage("debug", ...args));
+  },
+  info(...args) {
+    if (shouldLog("info")) console.error(formatMessage("info", ...args));
+  },
+  warn(...args) {
+    if (shouldLog("warn")) console.error(formatMessage("warn", ...args));
+  },
+  error(...args) {
+    if (shouldLog("error")) console.error(formatMessage("error", ...args));
+  },
+  setLevel(level) {
+    currentLevel = level;
+  }
+};
+
+// src/config.ts
+var PROVIDER_DEFAULTS = {
+  ollama: { url: "http://localhost:11434", model: "embeddinggemma" },
+  openai: { url: "https://api.openai.com/v1", model: "text-embedding-3-small" }
+};
+var _config = null;
+function resolvePathToProject(path) {
+  const projectDir = cwdToProjectDir(path);
+  const projectPath = join2(getProjectsDir(), projectDir);
+  if (existsSync(projectPath)) {
+    return projectDir;
+  }
+  return null;
+}
+function getConfig() {
+  if (_config) return _config;
+  const fromEnv = process.env.CLAUDE_PROJECT_DIR;
+  const cwd = fromEnv || process.cwd();
+  const options = readPluginOptions();
+  const defaults = PROVIDER_DEFAULTS[options.embeddingProvider];
+  const detectedProject = resolvePathToProject(cwd);
+  const source = fromEnv ? "CLAUDE_PROJECT_DIR" : "working directory (CLAUDE_PROJECT_DIR not set)";
+  if (detectedProject) {
+    logger.info(`Current project from ${source}: ${detectedProject}`);
+  } else {
+    logger.info(`${source} "${cwd}" has no Claude Code history: no current project.`);
+  }
+  _config = {
+    cwd,
+    currentProject: detectedProject,
+    embedding: {
+      provider: options.embeddingProvider,
+      url: (options.embeddingUrl ?? defaults.url).replace(/\/+$/, ""),
+      model: options.embeddingModel ?? defaults.model,
+      dimensions: options.embeddingDimensions,
+      apiKey: options.embeddingApiKey
+    }
+  };
+  return _config;
+}
+
+// src/docs/store.ts
+import { existsSync as existsSync3, statSync as fsStatSync } from "fs";
+import { join as join3 } from "path";
+
+// src/db/sqlite.ts
+import { createRequire } from "module";
+import { existsSync as existsSync2, mkdirSync } from "fs";
+import { dirname } from "path";
+import { fileURLToPath } from "url";
+var MIN_NODE = [22, 13];
+var VEC_BINARIES = {
+  "win32-x64": "windows-x64/vec0.dll",
+  "linux-x64": "linux-x64/vec0.so",
+  "darwin-x64": "darwin-x64/vec0.dylib",
+  "darwin-arm64": "darwin-arm64/vec0.dylib"
+};
+function assertNodeVersion() {
+  const [major2, minor] = process.versions.node.split(".").map(Number);
+  if (major2 < MIN_NODE[0] || major2 === MIN_NODE[0] && minor < MIN_NODE[1]) {
+    throw new Error(
+      `souvenir requires Node.js >= ${MIN_NODE.join(".")} (built-in node:sqlite), found ${process.versions.node}`
+    );
+  }
+}
+function sqliteVecPath() {
+  const platform = `${process.platform}-${process.arch}`;
+  const relative5 = VEC_BINARIES[platform];
+  if (!relative5) {
+    throw new Error(
+      `souvenir: no sqlite-vec binary for ${platform} (supported: ${Object.keys(VEC_BINARIES).join(", ")})`
+    );
+  }
+  const path = fileURLToPath(new URL(`../vendor/sqlite-vec/bin/${relative5}`, import.meta.url));
+  if (!existsSync2(path)) {
+    throw new Error(`souvenir: sqlite-vec binary missing at ${path}`);
+  }
+  return path;
+}
+function sqlite() {
+  assertNodeVersion();
+  return createRequire(import.meta.url)("node:sqlite");
+}
+function openReadOnly(dbPath) {
+  const { DatabaseSync } = sqlite();
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  db.exec("PRAGMA busy_timeout = 1000");
+  return db;
+}
+function openDatabase(dbPath, label) {
+  const { DatabaseSync } = sqlite();
+  const dir = dirname(dbPath);
+  if (!existsSync2(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+  logger.info(`Opening ${label} database at ${dbPath}`);
+  const db = new DatabaseSync(dbPath, { allowExtension: true });
+  try {
+    configure(db, label);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+  return db;
+}
+function configure(db, label) {
+  db.loadExtension(sqliteVecPath());
+  db.exec("PRAGMA busy_timeout = 5000");
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA journal_size_limit = 67108864");
+  const { auto_vacuum: autoVacuum } = db.prepare("PRAGMA auto_vacuum").get();
+  if (autoVacuum !== 2) {
+    db.exec("PRAGMA auto_vacuum = INCREMENTAL");
+    db.exec("VACUUM");
+    logger.info(`${label} database: enabled incremental auto_vacuum (one-time migration)`);
+  }
+}
+function inTransaction(db, fn, mode = "write") {
+  db.exec(mode === "write" ? "BEGIN IMMEDIATE" : "BEGIN");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    rollback(db);
+    throw err;
+  }
+}
+function rollback(db) {
+  try {
+    db.exec("ROLLBACK");
+  } catch (err) {
+    if (!(err instanceof Error && /no transaction is active/i.test(err.message))) throw err;
+  }
+}
+function getRow(db, sql, ...params) {
+  return db.prepare(sql).get(...params) ?? null;
+}
+function allRows(db, sql, ...params) {
+  return db.prepare(sql).all(...params);
+}
+var statementsInUse = /* @__PURE__ */ new Set();
+function* iterateRows(db, sql, ...params) {
+  const statement = db.prepare(sql);
+  statementsInUse.add(statement);
+  try {
+    for (const row of statement.iterate(...params)) yield row;
+  } finally {
+    statementsInUse.delete(statement);
+  }
+}
+function vectorBlob(vector) {
+  return new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
+}
+
+// src/embedding/models.ts
+var REPRESENT_QUERY = "Represent this sentence for searching relevant passages: ";
+var RETRIEVAL_TASK = "Given a web search query, retrieve relevant passages that answer the query";
+var KNOWN_MODELS = [
+  // google/embeddinggemma-2 and google/embeddinggemma-300m
+  { match: "embeddinggemma", documentPrefix: "title: none | text: ", queryPrefix: "task: search result | query: " },
+  // nomic-ai/nomic-embed-text-v1.5 and -v2-moe
+  { match: "nomic-embed-text", documentPrefix: "search_document: ", queryPrefix: "search_query: " },
+  // Snowflake/snowflake-arctic-embed-l-v2.0 (Ollama: snowflake-arctic-embed2)
+  { match: "snowflake-arctic-embed2", documentPrefix: "", queryPrefix: "query: " },
+  { match: "snowflake-arctic-embed-l-v2", documentPrefix: "", queryPrefix: "query: " },
+  { match: "snowflake-arctic-embed-m-v2", documentPrefix: "", queryPrefix: "query: " },
+  // Snowflake/snowflake-arctic-embed (v1), mixedbread-ai/mxbai-embed-large-v1, BAAI/bge-large-en-v1.5
+  { match: "snowflake-arctic-embed", documentPrefix: "", queryPrefix: REPRESENT_QUERY },
+  { match: "mxbai-embed-large", documentPrefix: "", queryPrefix: REPRESENT_QUERY },
+  { match: "bge-large", documentPrefix: "", queryPrefix: REPRESENT_QUERY },
+  // intfloat/multilingual-e5-large-instruct (space after "Query:")
+  { match: "e5-large-instruct", documentPrefix: "", queryPrefix: `Instruct: ${RETRIEVAL_TASK}
+Query: ` },
+  // intfloat/multilingual-e5-* and e5-*-v2
+  { match: "multilingual-e5", documentPrefix: "passage: ", queryPrefix: "query: " },
+  { match: "e5-small", documentPrefix: "passage: ", queryPrefix: "query: " },
+  { match: "e5-base", documentPrefix: "passage: ", queryPrefix: "query: " },
+  { match: "e5-large", documentPrefix: "passage: ", queryPrefix: "query: " },
+  // Qwen/Qwen3-Embedding-* (official template: no space after "Query:")
+  { match: "qwen3-embedding", documentPrefix: "", queryPrefix: `Instruct: ${RETRIEVAL_TASK}
+Query:` },
+  // No prefixes
+  { match: "bge-m3", documentPrefix: "", queryPrefix: "" },
+  { match: "all-minilm", documentPrefix: "", queryPrefix: "" },
+  { match: "granite-embedding", documentPrefix: "", queryPrefix: "" },
+  { match: "paraphrase-multilingual", documentPrefix: "", queryPrefix: "" },
+  { match: "text-embedding-3", documentPrefix: "", queryPrefix: "" }
+];
+function normalizeModelName(model) {
+  const withoutTag = model.trim().toLowerCase().replace(/:[^/]*$/, "");
+  return withoutTag.slice(withoutTag.lastIndexOf("/") + 1);
+}
+function findModelPrompts(model) {
+  const name = normalizeModelName(model);
+  return KNOWN_MODELS.find((m) => name.includes(m.match)) ?? null;
+}
+
+// src/embedding/provider.ts
+function sameIdentity(a, b) {
+  return a.provider === b.provider && a.model === b.model && a.dimensions === b.dimensions && a.documentPrefix === b.documentPrefix && a.queryPrefix === b.queryPrefix;
+}
+function describeIdentity(identity) {
+  return `${identity.provider} (${identity.model}, ${identity.dimensions} dimensions)`;
+}
+var BaseEmbeddingProvider = class {
+  constructor(settings, maxBatchSize) {
+    this.settings = settings;
+    this.maxBatchSize = maxBatchSize;
+    this.name = `${settings.provider} (${settings.model})`;
+    const prompts = findModelPrompts(settings.model);
+    if (!prompts) {
+      logger.warn(`No known input prefixes for model "${settings.model}": texts are embedded as is`);
+    }
+    this.documentPrefix = prompts?.documentPrefix ?? "";
+    this.queryPrefix = prompts?.queryPrefix ?? "";
+  }
+  settings;
+  maxBatchSize;
+  name;
+  ready = false;
+  _identity = null;
+  documentPrefix;
+  queryPrefix;
+  get identity() {
+    if (!this._identity) {
+      throw new Error(`Embedding provider ${this.name} is not initialized`);
+    }
+    return this._identity;
+  }
+  isReady() {
+    return this.ready;
+  }
+  async initialize() {
+    if (this.ready) return;
+    await this.prepare();
+    const [probe] = await this.request([this.queryPrefix + "dimension probe"]);
+    if (this.settings.dimensions !== void 0 && probe.length !== this.settings.dimensions) {
+      throw new Error(
+        `${this.name} returned ${probe.length}-dimension vectors although embedding_dimensions is ${this.settings.dimensions}: this model or server does not support shortened vectors. Clear the embedding_dimensions option to use the native size.`
+      );
+    }
+    this._identity = {
+      provider: this.settings.provider,
+      model: this.settings.model,
+      dimensions: probe.length,
+      documentPrefix: this.documentPrefix,
+      queryPrefix: this.queryPrefix
+    };
+    this.ready = true;
+    logger.info(`Embedding provider ready: ${describeIdentity(this._identity)}`);
+  }
+  async embed(texts) {
+    if (!this.ready) await this.initialize();
+    const results = [];
+    for (let i = 0; i < texts.length; i += this.maxBatchSize) {
+      const batch = texts.slice(i, i + this.maxBatchSize).map((t) => this.documentPrefix + t);
+      results.push(...(await this.request(batch)).map((v) => new Float32Array(v)));
+    }
+    return results;
+  }
+  async embedQuery(text2) {
+    if (!this.ready) await this.initialize();
+    const [vector] = await this.request([this.queryPrefix + text2]);
+    return new Float32Array(vector);
+  }
+  async dispose() {
+    this.ready = false;
+  }
+};
+
+// src/db/identity.ts
+var IDENTITY_KEY = "embedding_identity";
+var LEGACY_PREFIXES = {
+  ollama: { documentPrefix: "title: none | text: ", queryPrefix: "task: search result | query: " },
+  openai: { documentPrefix: "", queryPrefix: "" }
+};
+var IndexMismatchError = class extends Error {
+};
+function getStoredIdentity(db) {
+  const row = getRow(db, "SELECT value FROM metadata WHERE key = ?", IDENTITY_KEY);
+  return row ? JSON.parse(row.value) : null;
+}
+function setStoredIdentity(db, identity) {
+  db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)").run(IDENTITY_KEY, JSON.stringify(identity));
+}
+function migrateLegacyIdentity(db) {
+  if (!getStoredIdentity(db)) {
+    const name = getRow(db, "SELECT value FROM metadata WHERE key = ?", "embedding_provider")?.value;
+    const dims = getRow(db, "SELECT value FROM metadata WHERE key = ?", "embedding_dimensions")?.value;
+    const match = name?.match(/^(ollama|openai) \((.+)\)$/);
+    if (match && dims) {
+      const provider = match[1];
+      setStoredIdentity(db, { provider, model: match[2], dimensions: Number(dims), ...LEGACY_PREFIXES[provider] });
+    }
+  }
+  db.prepare("DELETE FROM metadata WHERE key IN ('embedding_provider', 'embedding_dimensions')").run();
+}
+function assertSameIdentity(stored, current, label, rebuildHint) {
+  if (!stored || sameIdentity(stored, current)) return;
+  throw new IndexMismatchError(
+    `The ${label} index was built with ${describeIdentity(stored)}, but the current embedding settings give ${describeIdentity(current)}. Vectors from different models cannot be compared. Either restore the previous embedding settings (/plugin configure asymptomatik-souvenir), or ${rebuildHint}.`
+  );
+}
+function tableExists(db, table) {
+  return getRow(db, "SELECT 1 AS found FROM sqlite_master WHERE name = ? AND type = 'table'", table) !== null;
+}
+function deleteOrphanVectors(db, vectorTable, chunkTable) {
+  const ids = db.prepare(`SELECT chunk_id FROM ${vectorTable}`).all();
+  const chunkExists = db.prepare(`SELECT 1 FROM ${chunkTable} WHERE chunk_id = ?`);
+  const remove = db.prepare(`DELETE FROM ${vectorTable} WHERE chunk_id = ?`);
+  let removed = 0;
+  for (const { chunk_id } of ids) {
+    if (!chunkExists.get(chunk_id)) {
+      remove.run(BigInt(chunk_id));
+      removed++;
+    }
+  }
+  return removed;
+}
+function vectorTableDimensions(db, table) {
+  const sql = getRow(db, "SELECT sql FROM sqlite_master WHERE name = ? AND type = 'table'", table)?.sql;
+  const match = sql?.match(/float\[(\d+)\]/i);
+  if (!match) {
+    throw new Error(`Cannot read the vector size of table ${table}`);
+  }
+  return Number(match[1]);
+}
+
+// src/archive/blocks.ts
+import { createHash } from "crypto";
+import { brotliCompressSync, brotliDecompressSync, constants } from "zlib";
+var BLOCK_FORMAT = 1;
+var PREFIX_BYTES = 5;
+var BLOCK_BYTES = 256 * 1024;
+var MAX_OPEN_BLOCKS = 32;
+var HASH_BYTES = 16;
+var BASE64_TEXT = /[A-Za-z0-9+/]{1024,}={0,2}/g;
+function brotli(data, quality) {
+  return brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: quality, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } });
+}
+function prepareBlob(content) {
+  const hash2 = createHash("sha256").update(content).digest().subarray(0, HASH_BYTES);
+  const compressed = brotli(content, 4);
+  const packed = compressed.length < content.length * 0.97;
+  return { hash: hash2, size: content.length, packed, data: packed ? compressed : content };
+}
+var BlockBuilder = class {
+  constructor(firstLine) {
+    this.firstLine = firstLine;
+  }
+  firstLine;
+  header = [];
+  body = [];
+  bodyBytes = 0;
+  lines = 0;
+  get size() {
+    return this.header.length + this.bodyBytes;
+  }
+  number(value) {
+    while (value > 127) {
+      this.header.push(value & 127 | 128);
+      value = Math.floor(value / 128);
+    }
+    this.header.push(value);
+  }
+  add(line, images) {
+    const kept = [];
+    const gaps = [];
+    let at = 0;
+    for (const image of images) {
+      kept.push(line.subarray(at, image.start));
+      gaps.push(image.start - at);
+      at = image.start + image.length;
+    }
+    kept.push(line.subarray(at));
+    const bytes = kept.reduce((sum, part) => sum + part.length, 0);
+    this.number(bytes);
+    this.number(images.length);
+    images.forEach((image, i) => {
+      this.number(gaps[i]);
+      this.header.push(...image.hash);
+    });
+    this.body.push(...kept);
+    this.bodyBytes += bytes;
+    this.lines++;
+  }
+  build() {
+    const data = packBlock([Buffer.from(this.header)], this.body);
+    return { firstLine: this.firstLine, lastLine: this.firstLine + this.lines - 1, size: this.size, data };
+  }
+};
+function packBlock(headers, bodies) {
+  const prefix = Buffer.alloc(PREFIX_BYTES);
+  prefix.writeUInt8(BLOCK_FORMAT, 0);
+  prefix.writeUInt32LE(headers.reduce((sum, h) => sum + h.length, 0), 1);
+  return brotli(Buffer.concat([prefix, ...headers, ...bodies]), 5);
+}
+function unpackBlock(data) {
+  const content = brotliDecompressSync(data);
+  if (content[0] !== BLOCK_FORMAT) {
+    throw new Error(`souvenir: archive block of format ${content[0]}, written by a newer souvenir (restart Claude Code)`);
+  }
+  const bodyAt = PREFIX_BYTES + content.readUInt32LE(1);
+  return { header: content.subarray(PREFIX_BYTES, bodyAt), body: content.subarray(bodyAt) };
+}
+function prepareLines(firstLine, lines) {
+  const blobs = /* @__PURE__ */ new Map();
+  const blocks = [];
+  const known = /* @__PURE__ */ new Map();
+  let builder = null;
+  lines.forEach((line, i) => {
+    builder ??= new BlockBuilder(firstLine + i);
+    const images = [];
+    for (const match of line.toString("latin1").matchAll(BASE64_TEXT)) {
+      const text2 = match[0];
+      if (text2.length % 4 !== 0) continue;
+      let hash2 = known.get(text2);
+      if (!hash2) {
+        const content = Buffer.from(text2, "base64");
+        if (content.toString("base64") !== text2) continue;
+        const blob = prepareBlob(content);
+        hash2 = blob.hash;
+        known.set(text2, hash2);
+        blobs.set(hash2.toString("hex"), blob);
+      }
+      images.push({ start: match.index, length: text2.length, hash: hash2 });
+    }
+    builder.add(line, images);
+    if (builder.size >= BLOCK_BYTES) {
+      blocks.push(builder.build());
+      builder = null;
+    }
+  });
+  if (builder) blocks.push(builder.build());
+  return { blocks, blobs };
+}
+function storeBlob(db, blob) {
+  db.prepare("INSERT OR IGNORE INTO archive_blobs (hash, size, packed, data) VALUES (?, ?, ?, ?)").run(blob.hash, blob.size, blob.packed ? 1 : 0, blob.data);
+  return getRow(db, "SELECT blob_id FROM archive_blobs WHERE hash = ?", blob.hash).blob_id;
+}
+function unpackBlob(row) {
+  return row.packed ? brotliDecompressSync(row.data) : Buffer.from(row.data);
+}
+function readBlob(db, blobId) {
+  const row = getRow(db, "SELECT packed, data FROM archive_blobs WHERE blob_id = ?", blobId);
+  if (!row) throw new Error(`souvenir: archived content ${blobId} is missing from the database`);
+  return unpackBlob(row);
+}
+function releaseBlobs(db, blobIds) {
+  const remove = db.prepare(`DELETE FROM archive_blobs WHERE blob_id = ?
+    AND NOT EXISTS (SELECT 1 FROM archive_blob_refs r WHERE r.blob_id = archive_blobs.blob_id)
+    AND NOT EXISTS (SELECT 1 FROM archive_attachments a WHERE a.blob_id = archive_blobs.blob_id)`);
+  for (const id of blobIds) remove.run(id);
+}
+function writeLines(db, fileId, prepared) {
+  const addRef = db.prepare("INSERT OR IGNORE INTO archive_blob_refs (file_id, blob_id) VALUES (?, ?)");
+  for (const blob of prepared.blobs.values()) addRef.run(fileId, storeBlob(db, blob));
+  const addBlock = db.prepare("INSERT INTO archive_blocks (file_id, first_line, last_line, size, data) VALUES (?, ?, ?, ?, ?)");
+  for (const block of prepared.blocks) addBlock.run(fileId, block.firstLine, block.lastLine, block.size, block.data);
+}
+function appendLines(db, fileId, prepared) {
+  if (prepared.blocks[0]?.size >= BLOCK_BYTES) joinOpenBlocks(db, fileId, true);
+  writeLines(db, fileId, prepared);
+  joinOpenBlocks(db, fileId, false);
+}
+function joinOpenBlocks(db, fileId, fullBlockNext) {
+  const last = allRows(
+    db,
+    "SELECT first_line, last_line, size FROM archive_blocks WHERE file_id = ? ORDER BY first_line DESC LIMIT ?",
+    fileId,
+    MAX_OPEN_BLOCKS
+  );
+  const open2 = [];
+  let size = 0;
+  for (const block of last) {
+    if (block.size >= BLOCK_BYTES || open2.length > 0 && open2[0].first_line !== block.last_line + 1) break;
+    open2.unshift(block);
+    size += block.size;
+    if (size >= BLOCK_BYTES) break;
+  }
+  if (open2.length < 2 || !fullBlockNext && size < BLOCK_BYTES && open2.length < MAX_OPEN_BLOCKS) return;
+  const read = db.prepare("SELECT data FROM archive_blocks WHERE file_id = ? AND first_line = ?");
+  const parts = open2.map((b) => unpackBlock(read.get(fileId, b.first_line).data));
+  const data = packBlock(parts.map((p) => p.header), parts.map((p) => p.body));
+  const { first_line: first } = open2[0];
+  const { last_line: end } = open2[open2.length - 1];
+  db.prepare("DELETE FROM archive_blocks WHERE file_id = ? AND first_line BETWEEN ? AND ?").run(fileId, first, end);
+  db.prepare("INSERT INTO archive_blocks (file_id, first_line, last_line, size, data) VALUES (?, ?, ?, ?, ?)").run(fileId, first, end, size, data);
+}
+function readBlockLines(db, fileId, fromLine) {
+  const row = getRow(
+    db,
+    "SELECT first_line, last_line, data FROM archive_blocks WHERE file_id = ? AND first_line <= ? ORDER BY first_line DESC LIMIT 1",
+    fileId,
+    fromLine
+  );
+  if (!row || row.last_line < fromLine) return null;
+  const { header: header2, body } = unpackBlock(row.data);
+  let at = 0;
+  const number4 = () => {
+    let value = 0;
+    for (let factor = 1; ; factor *= 128) {
+      const byte = header2[at++];
+      value += (byte & 127) * factor;
+      if (byte < 128) return value;
+    }
+  };
+  const findBlob = db.prepare("SELECT packed, data FROM archive_blobs WHERE hash = ?");
+  const lines = [];
+  let start = 0;
+  for (let lineNumber = row.first_line; lineNumber <= row.last_line; lineNumber++) {
+    const from = start;
+    const to = start += number4();
+    const images = Array.from({ length: number4() }, () => {
+      const gap = number4();
+      const hash2 = header2.subarray(at, at += HASH_BYTES);
+      return { gap, hash: hash2 };
+    });
+    if (lineNumber < fromLine) continue;
+    lines.push({
+      lineNumber,
+      line: () => {
+        if (images.length === 0) return body.subarray(from, to);
+        const parts = [];
+        let next = from;
+        for (const { gap, hash: hash2 } of images) {
+          const blob = findBlob.get(hash2);
+          if (!blob) throw new Error(`souvenir: an image of archived line ${lineNumber} is missing from the database`);
+          parts.push(body.subarray(next, next += gap), Buffer.from(unpackBlob(blob).toString("base64"), "latin1"));
+        }
+        parts.push(body.subarray(next, to));
+        return Buffer.concat(parts);
+      }
+    });
+  }
+  return lines;
+}
+function deleteLines(db, fileId) {
+  const blobs = allRows(db, "SELECT blob_id FROM archive_blob_refs WHERE file_id = ?", fileId);
+  db.prepare("DELETE FROM archive_blob_refs WHERE file_id = ?").run(fileId);
+  db.prepare("DELETE FROM archive_blocks WHERE file_id = ?").run(fileId);
+  releaseBlobs(db, blobs.map((b) => b.blob_id));
 }
 
 // src/db/schema.ts
@@ -36542,491 +37084,6 @@ function createExcerptVectorsTable(dimensions) {
   );`;
 }
 
-// src/archive/blocks.ts
-import { createHash } from "crypto";
-import { brotliCompressSync, brotliDecompressSync, constants } from "zlib";
-
-// src/db/sqlite.ts
-import { createRequire } from "module";
-import { existsSync, mkdirSync } from "fs";
-import { dirname } from "path";
-import { fileURLToPath } from "url";
-var MIN_NODE = [22, 13];
-var VEC_BINARIES = {
-  "win32-x64": "windows-x64/vec0.dll",
-  "linux-x64": "linux-x64/vec0.so",
-  "darwin-x64": "darwin-x64/vec0.dylib",
-  "darwin-arm64": "darwin-arm64/vec0.dylib"
-};
-function assertNodeVersion() {
-  const [major2, minor] = process.versions.node.split(".").map(Number);
-  if (major2 < MIN_NODE[0] || major2 === MIN_NODE[0] && minor < MIN_NODE[1]) {
-    throw new Error(
-      `souvenir requires Node.js >= ${MIN_NODE.join(".")} (built-in node:sqlite), found ${process.versions.node}`
-    );
-  }
-}
-function sqliteVecPath() {
-  const platform = `${process.platform}-${process.arch}`;
-  const relative5 = VEC_BINARIES[platform];
-  if (!relative5) {
-    throw new Error(
-      `souvenir: no sqlite-vec binary for ${platform} (supported: ${Object.keys(VEC_BINARIES).join(", ")})`
-    );
-  }
-  const path = fileURLToPath(new URL(`../vendor/sqlite-vec/bin/${relative5}`, import.meta.url));
-  if (!existsSync(path)) {
-    throw new Error(`souvenir: sqlite-vec binary missing at ${path}`);
-  }
-  return path;
-}
-function openDatabase(dbPath, label) {
-  assertNodeVersion();
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
-  const dir = dirname(dbPath);
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true });
-  }
-  logger.info(`Opening ${label} database at ${dbPath}`);
-  const db = new DatabaseSync(dbPath, { allowExtension: true });
-  db.loadExtension(sqliteVecPath());
-  db.exec("PRAGMA busy_timeout = 5000");
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA journal_size_limit = 67108864");
-  const { auto_vacuum: autoVacuum } = db.prepare("PRAGMA auto_vacuum").get();
-  if (autoVacuum !== 2) {
-    db.exec("PRAGMA auto_vacuum = INCREMENTAL");
-    db.exec("VACUUM");
-    logger.info(`${label} database: enabled incremental auto_vacuum (one-time migration)`);
-  }
-  return db;
-}
-function inTransaction(db, fn, mode = "write") {
-  db.exec(mode === "write" ? "BEGIN IMMEDIATE" : "BEGIN");
-  try {
-    const result = fn();
-    db.exec("COMMIT");
-    return result;
-  } catch (err) {
-    rollback(db);
-    throw err;
-  }
-}
-function rollback(db) {
-  try {
-    db.exec("ROLLBACK");
-  } catch (err) {
-    if (!(err instanceof Error && /no transaction is active/i.test(err.message))) throw err;
-  }
-}
-function getRow(db, sql, ...params) {
-  return db.prepare(sql).get(...params) ?? null;
-}
-function allRows(db, sql, ...params) {
-  return db.prepare(sql).all(...params);
-}
-var statementsInUse = /* @__PURE__ */ new Set();
-function* iterateRows(db, sql, ...params) {
-  const statement = db.prepare(sql);
-  statementsInUse.add(statement);
-  try {
-    for (const row of statement.iterate(...params)) yield row;
-  } finally {
-    statementsInUse.delete(statement);
-  }
-}
-function vectorBlob(vector) {
-  return new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
-}
-
-// src/archive/blocks.ts
-var BLOCK_FORMAT = 1;
-var PREFIX_BYTES = 5;
-var BLOCK_BYTES = 256 * 1024;
-var MAX_OPEN_BLOCKS = 32;
-var HASH_BYTES = 16;
-var BASE64_TEXT = /[A-Za-z0-9+/]{1024,}={0,2}/g;
-function brotli(data, quality) {
-  return brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: quality, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } });
-}
-function prepareBlob(content) {
-  const hash2 = createHash("sha256").update(content).digest().subarray(0, HASH_BYTES);
-  const compressed = brotli(content, 4);
-  const packed = compressed.length < content.length * 0.97;
-  return { hash: hash2, size: content.length, packed, data: packed ? compressed : content };
-}
-var BlockBuilder = class {
-  constructor(firstLine) {
-    this.firstLine = firstLine;
-  }
-  firstLine;
-  header = [];
-  body = [];
-  bodyBytes = 0;
-  lines = 0;
-  get size() {
-    return this.header.length + this.bodyBytes;
-  }
-  number(value) {
-    while (value > 127) {
-      this.header.push(value & 127 | 128);
-      value = Math.floor(value / 128);
-    }
-    this.header.push(value);
-  }
-  add(line, images) {
-    const kept = [];
-    const gaps = [];
-    let at = 0;
-    for (const image of images) {
-      kept.push(line.subarray(at, image.start));
-      gaps.push(image.start - at);
-      at = image.start + image.length;
-    }
-    kept.push(line.subarray(at));
-    const bytes = kept.reduce((sum, part) => sum + part.length, 0);
-    this.number(bytes);
-    this.number(images.length);
-    images.forEach((image, i) => {
-      this.number(gaps[i]);
-      this.header.push(...image.hash);
-    });
-    this.body.push(...kept);
-    this.bodyBytes += bytes;
-    this.lines++;
-  }
-  build() {
-    const data = packBlock([Buffer.from(this.header)], this.body);
-    return { firstLine: this.firstLine, lastLine: this.firstLine + this.lines - 1, size: this.size, data };
-  }
-};
-function packBlock(headers, bodies) {
-  const prefix = Buffer.alloc(PREFIX_BYTES);
-  prefix.writeUInt8(BLOCK_FORMAT, 0);
-  prefix.writeUInt32LE(headers.reduce((sum, h) => sum + h.length, 0), 1);
-  return brotli(Buffer.concat([prefix, ...headers, ...bodies]), 5);
-}
-function unpackBlock(data) {
-  const content = brotliDecompressSync(data);
-  if (content[0] !== BLOCK_FORMAT) {
-    throw new Error(`souvenir: archive block of format ${content[0]}, written by a newer souvenir (restart Claude Code)`);
-  }
-  const bodyAt = PREFIX_BYTES + content.readUInt32LE(1);
-  return { header: content.subarray(PREFIX_BYTES, bodyAt), body: content.subarray(bodyAt) };
-}
-function prepareLines(firstLine, lines) {
-  const blobs = /* @__PURE__ */ new Map();
-  const blocks = [];
-  const known = /* @__PURE__ */ new Map();
-  let builder = null;
-  lines.forEach((line, i) => {
-    builder ??= new BlockBuilder(firstLine + i);
-    const images = [];
-    for (const match of line.toString("latin1").matchAll(BASE64_TEXT)) {
-      const text2 = match[0];
-      if (text2.length % 4 !== 0) continue;
-      let hash2 = known.get(text2);
-      if (!hash2) {
-        const content = Buffer.from(text2, "base64");
-        if (content.toString("base64") !== text2) continue;
-        const blob = prepareBlob(content);
-        hash2 = blob.hash;
-        known.set(text2, hash2);
-        blobs.set(hash2.toString("hex"), blob);
-      }
-      images.push({ start: match.index, length: text2.length, hash: hash2 });
-    }
-    builder.add(line, images);
-    if (builder.size >= BLOCK_BYTES) {
-      blocks.push(builder.build());
-      builder = null;
-    }
-  });
-  if (builder) blocks.push(builder.build());
-  return { blocks, blobs };
-}
-function storeBlob(db, blob) {
-  db.prepare("INSERT OR IGNORE INTO archive_blobs (hash, size, packed, data) VALUES (?, ?, ?, ?)").run(blob.hash, blob.size, blob.packed ? 1 : 0, blob.data);
-  return getRow(db, "SELECT blob_id FROM archive_blobs WHERE hash = ?", blob.hash).blob_id;
-}
-function unpackBlob(row) {
-  return row.packed ? brotliDecompressSync(row.data) : Buffer.from(row.data);
-}
-function readBlob(db, blobId) {
-  const row = getRow(db, "SELECT packed, data FROM archive_blobs WHERE blob_id = ?", blobId);
-  if (!row) throw new Error(`souvenir: archived content ${blobId} is missing from the database`);
-  return unpackBlob(row);
-}
-function releaseBlobs(db, blobIds) {
-  const remove = db.prepare(`DELETE FROM archive_blobs WHERE blob_id = ?
-    AND NOT EXISTS (SELECT 1 FROM archive_blob_refs r WHERE r.blob_id = archive_blobs.blob_id)
-    AND NOT EXISTS (SELECT 1 FROM archive_attachments a WHERE a.blob_id = archive_blobs.blob_id)`);
-  for (const id of blobIds) remove.run(id);
-}
-function writeLines(db, fileId, prepared) {
-  const addRef = db.prepare("INSERT OR IGNORE INTO archive_blob_refs (file_id, blob_id) VALUES (?, ?)");
-  for (const blob of prepared.blobs.values()) addRef.run(fileId, storeBlob(db, blob));
-  const addBlock = db.prepare("INSERT INTO archive_blocks (file_id, first_line, last_line, size, data) VALUES (?, ?, ?, ?, ?)");
-  for (const block of prepared.blocks) addBlock.run(fileId, block.firstLine, block.lastLine, block.size, block.data);
-}
-function appendLines(db, fileId, prepared) {
-  if (prepared.blocks[0]?.size >= BLOCK_BYTES) joinOpenBlocks(db, fileId, true);
-  writeLines(db, fileId, prepared);
-  joinOpenBlocks(db, fileId, false);
-}
-function joinOpenBlocks(db, fileId, fullBlockNext) {
-  const last = allRows(
-    db,
-    "SELECT first_line, last_line, size FROM archive_blocks WHERE file_id = ? ORDER BY first_line DESC LIMIT ?",
-    fileId,
-    MAX_OPEN_BLOCKS
-  );
-  const open2 = [];
-  let size = 0;
-  for (const block of last) {
-    if (block.size >= BLOCK_BYTES || open2.length > 0 && open2[0].first_line !== block.last_line + 1) break;
-    open2.unshift(block);
-    size += block.size;
-    if (size >= BLOCK_BYTES) break;
-  }
-  if (open2.length < 2 || !fullBlockNext && size < BLOCK_BYTES && open2.length < MAX_OPEN_BLOCKS) return;
-  const read = db.prepare("SELECT data FROM archive_blocks WHERE file_id = ? AND first_line = ?");
-  const parts = open2.map((b) => unpackBlock(read.get(fileId, b.first_line).data));
-  const data = packBlock(parts.map((p) => p.header), parts.map((p) => p.body));
-  const { first_line: first } = open2[0];
-  const { last_line: end } = open2[open2.length - 1];
-  db.prepare("DELETE FROM archive_blocks WHERE file_id = ? AND first_line BETWEEN ? AND ?").run(fileId, first, end);
-  db.prepare("INSERT INTO archive_blocks (file_id, first_line, last_line, size, data) VALUES (?, ?, ?, ?, ?)").run(fileId, first, end, size, data);
-}
-function readBlockLines(db, fileId, fromLine) {
-  const row = getRow(
-    db,
-    "SELECT first_line, last_line, data FROM archive_blocks WHERE file_id = ? AND first_line <= ? ORDER BY first_line DESC LIMIT 1",
-    fileId,
-    fromLine
-  );
-  if (!row || row.last_line < fromLine) return null;
-  const { header: header2, body } = unpackBlock(row.data);
-  let at = 0;
-  const number4 = () => {
-    let value = 0;
-    for (let factor = 1; ; factor *= 128) {
-      const byte = header2[at++];
-      value += (byte & 127) * factor;
-      if (byte < 128) return value;
-    }
-  };
-  const findBlob = db.prepare("SELECT packed, data FROM archive_blobs WHERE hash = ?");
-  const lines = [];
-  let start = 0;
-  for (let lineNumber = row.first_line; lineNumber <= row.last_line; lineNumber++) {
-    const from = start;
-    const to = start += number4();
-    const images = Array.from({ length: number4() }, () => {
-      const gap = number4();
-      const hash2 = header2.subarray(at, at += HASH_BYTES);
-      return { gap, hash: hash2 };
-    });
-    if (lineNumber < fromLine) continue;
-    lines.push({
-      lineNumber,
-      line: () => {
-        if (images.length === 0) return body.subarray(from, to);
-        const parts = [];
-        let next = from;
-        for (const { gap, hash: hash2 } of images) {
-          const blob = findBlob.get(hash2);
-          if (!blob) throw new Error(`souvenir: an image of archived line ${lineNumber} is missing from the database`);
-          parts.push(body.subarray(next, next += gap), Buffer.from(unpackBlob(blob).toString("base64"), "latin1"));
-        }
-        parts.push(body.subarray(next, to));
-        return Buffer.concat(parts);
-      }
-    });
-  }
-  return lines;
-}
-function deleteLines(db, fileId) {
-  const blobs = allRows(db, "SELECT blob_id FROM archive_blob_refs WHERE file_id = ?", fileId);
-  db.prepare("DELETE FROM archive_blob_refs WHERE file_id = ?").run(fileId);
-  db.prepare("DELETE FROM archive_blocks WHERE file_id = ?").run(fileId);
-  releaseBlobs(db, blobs.map((b) => b.blob_id));
-}
-
-// src/embedding/models.ts
-var REPRESENT_QUERY = "Represent this sentence for searching relevant passages: ";
-var RETRIEVAL_TASK = "Given a web search query, retrieve relevant passages that answer the query";
-var KNOWN_MODELS = [
-  // google/embeddinggemma-2 and google/embeddinggemma-300m
-  { match: "embeddinggemma", documentPrefix: "title: none | text: ", queryPrefix: "task: search result | query: " },
-  // nomic-ai/nomic-embed-text-v1.5 and -v2-moe
-  { match: "nomic-embed-text", documentPrefix: "search_document: ", queryPrefix: "search_query: " },
-  // Snowflake/snowflake-arctic-embed-l-v2.0 (Ollama: snowflake-arctic-embed2)
-  { match: "snowflake-arctic-embed2", documentPrefix: "", queryPrefix: "query: " },
-  { match: "snowflake-arctic-embed-l-v2", documentPrefix: "", queryPrefix: "query: " },
-  { match: "snowflake-arctic-embed-m-v2", documentPrefix: "", queryPrefix: "query: " },
-  // Snowflake/snowflake-arctic-embed (v1), mixedbread-ai/mxbai-embed-large-v1, BAAI/bge-large-en-v1.5
-  { match: "snowflake-arctic-embed", documentPrefix: "", queryPrefix: REPRESENT_QUERY },
-  { match: "mxbai-embed-large", documentPrefix: "", queryPrefix: REPRESENT_QUERY },
-  { match: "bge-large", documentPrefix: "", queryPrefix: REPRESENT_QUERY },
-  // intfloat/multilingual-e5-large-instruct (space after "Query:")
-  { match: "e5-large-instruct", documentPrefix: "", queryPrefix: `Instruct: ${RETRIEVAL_TASK}
-Query: ` },
-  // intfloat/multilingual-e5-* and e5-*-v2
-  { match: "multilingual-e5", documentPrefix: "passage: ", queryPrefix: "query: " },
-  { match: "e5-small", documentPrefix: "passage: ", queryPrefix: "query: " },
-  { match: "e5-base", documentPrefix: "passage: ", queryPrefix: "query: " },
-  { match: "e5-large", documentPrefix: "passage: ", queryPrefix: "query: " },
-  // Qwen/Qwen3-Embedding-* (official template: no space after "Query:")
-  { match: "qwen3-embedding", documentPrefix: "", queryPrefix: `Instruct: ${RETRIEVAL_TASK}
-Query:` },
-  // No prefixes
-  { match: "bge-m3", documentPrefix: "", queryPrefix: "" },
-  { match: "all-minilm", documentPrefix: "", queryPrefix: "" },
-  { match: "granite-embedding", documentPrefix: "", queryPrefix: "" },
-  { match: "paraphrase-multilingual", documentPrefix: "", queryPrefix: "" },
-  { match: "text-embedding-3", documentPrefix: "", queryPrefix: "" }
-];
-function normalizeModelName(model) {
-  const withoutTag = model.trim().toLowerCase().replace(/:[^/]*$/, "");
-  return withoutTag.slice(withoutTag.lastIndexOf("/") + 1);
-}
-function findModelPrompts(model) {
-  const name = normalizeModelName(model);
-  return KNOWN_MODELS.find((m) => name.includes(m.match)) ?? null;
-}
-
-// src/embedding/provider.ts
-function sameIdentity(a, b) {
-  return a.provider === b.provider && a.model === b.model && a.dimensions === b.dimensions && a.documentPrefix === b.documentPrefix && a.queryPrefix === b.queryPrefix;
-}
-function describeIdentity(identity) {
-  return `${identity.provider} (${identity.model}, ${identity.dimensions} dimensions)`;
-}
-var BaseEmbeddingProvider = class {
-  constructor(settings, maxBatchSize) {
-    this.settings = settings;
-    this.maxBatchSize = maxBatchSize;
-    this.name = `${settings.provider} (${settings.model})`;
-    const prompts = findModelPrompts(settings.model);
-    if (!prompts) {
-      logger.warn(`No known input prefixes for model "${settings.model}": texts are embedded as is`);
-    }
-    this.documentPrefix = prompts?.documentPrefix ?? "";
-    this.queryPrefix = prompts?.queryPrefix ?? "";
-  }
-  settings;
-  maxBatchSize;
-  name;
-  ready = false;
-  _identity = null;
-  documentPrefix;
-  queryPrefix;
-  get identity() {
-    if (!this._identity) {
-      throw new Error(`Embedding provider ${this.name} is not initialized`);
-    }
-    return this._identity;
-  }
-  isReady() {
-    return this.ready;
-  }
-  async initialize() {
-    if (this.ready) return;
-    await this.prepare();
-    const [probe] = await this.request([this.queryPrefix + "dimension probe"]);
-    if (this.settings.dimensions !== void 0 && probe.length !== this.settings.dimensions) {
-      throw new Error(
-        `${this.name} returned ${probe.length}-dimension vectors although embedding_dimensions is ${this.settings.dimensions}: this model or server does not support shortened vectors. Clear the embedding_dimensions option to use the native size.`
-      );
-    }
-    this._identity = {
-      provider: this.settings.provider,
-      model: this.settings.model,
-      dimensions: probe.length,
-      documentPrefix: this.documentPrefix,
-      queryPrefix: this.queryPrefix
-    };
-    this.ready = true;
-    logger.info(`Embedding provider ready: ${describeIdentity(this._identity)}`);
-  }
-  async embed(texts) {
-    if (!this.ready) await this.initialize();
-    const results = [];
-    for (let i = 0; i < texts.length; i += this.maxBatchSize) {
-      const batch = texts.slice(i, i + this.maxBatchSize).map((t) => this.documentPrefix + t);
-      results.push(...(await this.request(batch)).map((v) => new Float32Array(v)));
-    }
-    return results;
-  }
-  async embedQuery(text2) {
-    if (!this.ready) await this.initialize();
-    const [vector] = await this.request([this.queryPrefix + text2]);
-    return new Float32Array(vector);
-  }
-  async dispose() {
-    this.ready = false;
-  }
-};
-
-// src/db/identity.ts
-var IDENTITY_KEY = "embedding_identity";
-var LEGACY_PREFIXES = {
-  ollama: { documentPrefix: "title: none | text: ", queryPrefix: "task: search result | query: " },
-  openai: { documentPrefix: "", queryPrefix: "" }
-};
-var IndexMismatchError = class extends Error {
-};
-function getStoredIdentity(db) {
-  const row = getRow(db, "SELECT value FROM metadata WHERE key = ?", IDENTITY_KEY);
-  return row ? JSON.parse(row.value) : null;
-}
-function setStoredIdentity(db, identity) {
-  db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)").run(IDENTITY_KEY, JSON.stringify(identity));
-}
-function migrateLegacyIdentity(db) {
-  if (!getStoredIdentity(db)) {
-    const name = getRow(db, "SELECT value FROM metadata WHERE key = ?", "embedding_provider")?.value;
-    const dims = getRow(db, "SELECT value FROM metadata WHERE key = ?", "embedding_dimensions")?.value;
-    const match = name?.match(/^(ollama|openai) \((.+)\)$/);
-    if (match && dims) {
-      const provider = match[1];
-      setStoredIdentity(db, { provider, model: match[2], dimensions: Number(dims), ...LEGACY_PREFIXES[provider] });
-    }
-  }
-  db.prepare("DELETE FROM metadata WHERE key IN ('embedding_provider', 'embedding_dimensions')").run();
-}
-function assertSameIdentity(stored, current, label, rebuildHint) {
-  if (!stored || sameIdentity(stored, current)) return;
-  throw new IndexMismatchError(
-    `The ${label} index was built with ${describeIdentity(stored)}, but the current embedding settings give ${describeIdentity(current)}. Vectors from different models cannot be compared. Either restore the previous embedding settings (/plugin configure asymptomatik-souvenir), or ${rebuildHint}.`
-  );
-}
-function tableExists(db, table) {
-  return getRow(db, "SELECT 1 AS found FROM sqlite_master WHERE name = ? AND type = 'table'", table) !== null;
-}
-function deleteOrphanVectors(db, vectorTable, chunkTable) {
-  const ids = db.prepare(`SELECT chunk_id FROM ${vectorTable}`).all();
-  const chunkExists = db.prepare(`SELECT 1 FROM ${chunkTable} WHERE chunk_id = ?`);
-  const remove = db.prepare(`DELETE FROM ${vectorTable} WHERE chunk_id = ?`);
-  let removed = 0;
-  for (const { chunk_id } of ids) {
-    if (!chunkExists.get(chunk_id)) {
-      remove.run(BigInt(chunk_id));
-      removed++;
-    }
-  }
-  return removed;
-}
-function vectorTableDimensions(db, table) {
-  const sql = getRow(db, "SELECT sql FROM sqlite_master WHERE name = ? AND type = 'table'", table)?.sql;
-  const match = sql?.match(/float\[(\d+)\]/i);
-  if (!match) {
-    throw new Error(`Cannot read the vector size of table ${table}`);
-  }
-  return Number(match[1]);
-}
-
 // src/db/vectors.ts
 function quantize(vector) {
   let max = 0;
@@ -37110,7 +37167,710 @@ function freeBytes(db) {
   return pragma(db, "freelist_count") * pragma(db, "page_size");
 }
 
+// src/docs/schema.ts
+var DOCS_SCHEMA_VERSION = 5;
+function docChunksTableSql(name) {
+  return `CREATE TABLE IF NOT EXISTS ${name} (
+    chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_path TEXT NOT NULL,
+    category TEXT NOT NULL CHECK(category IN ('doc', 'code', 'config')),
+    content_text TEXT NOT NULL,
+    start_line INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    part INTEGER NOT NULL DEFAULT 0,
+    section_path TEXT,
+    file_modified TEXT NOT NULL,
+    UNIQUE(file_path, start_line, part)
+  );`;
+}
+var DOCS_CREATE_TABLES = `
+  CREATE TABLE IF NOT EXISTS metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS doc_sources (
+    source_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL UNIQUE,
+    type TEXT NOT NULL CHECK(type IN ('file', 'directory')),
+    pattern TEXT,
+    category TEXT CHECK(category IS NULL OR category IN ('doc', 'code', 'config')),
+    recursive INTEGER NOT NULL DEFAULT 1,
+    added_at TEXT NOT NULL
+  );
+
+  ${docChunksTableSql("doc_chunks")}
+
+  CREATE TABLE IF NOT EXISTS doc_sections (
+    section_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_path TEXT NOT NULL,
+    heading TEXT NOT NULL,
+    level INTEGER NOT NULL,
+    start_line INTEGER NOT NULL,
+    end_line INTEGER,
+    section_path TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS doc_index_state (
+    file_path TEXT PRIMARY KEY,
+    file_size INTEGER NOT NULL,
+    file_mtime TEXT NOT NULL,
+    indexed_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS doc_snapshots (
+    snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_path TEXT NOT NULL,
+    content TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    file_size INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_doc_chunks_file ON doc_chunks(file_path);
+  CREATE INDEX IF NOT EXISTS idx_doc_chunks_category ON doc_chunks(category);
+  CREATE INDEX IF NOT EXISTS idx_doc_sections_file ON doc_sections(file_path);
+  CREATE INDEX IF NOT EXISTS idx_snapshots_path ON doc_snapshots(file_path);
+  CREATE INDEX IF NOT EXISTS idx_snapshots_created ON doc_snapshots(created_at);
+`;
+var OLD_DOC_VECTOR_TABLES = ["doc_chunk_vectors", "vec_doc_chunks"];
+var DOC_VECTORS = "doc_vectors";
+function createDocVectorsTable(dimensions) {
+  return `CREATE VIRTUAL TABLE ${DOC_VECTORS} USING vec0 (
+    chunk_id INTEGER PRIMARY KEY,
+    category TEXT,
+    file_path TEXT,
+    embedding int8[${dimensions}] distance_metric=cosine
+  );`;
+}
+
+// src/docs/store.ts
+var _docsDb = null;
+var _docsDbPath = null;
+var DOCS_REBUILD_HINT = 'rebuild it with souvenir_docs action="build" rebuild=true (re-embeds every indexed file)';
+function getLocalDocsDbPath(projectRoot) {
+  return join3(projectRoot, ".claude", "ASymptOmatik", "souvenir", "docs.db");
+}
+function getDocsDb(projectRoot) {
+  const dbPath = getLocalDocsDbPath(projectRoot);
+  if (_docsDb && _docsDbPath === dbPath) return _docsDb;
+  if (_docsDb) {
+    _docsDb.close();
+    _docsDb = null;
+    _docsDbPath = null;
+  }
+  const db = openDatabase(dbPath, "docs");
+  try {
+    db.exec(DOCS_CREATE_TABLES);
+    migrateLegacyIdentity(db);
+    migrateDocChunksTable(db);
+    migrateOldDocVectors(db);
+    const version2 = getRow(db, "SELECT value FROM metadata WHERE key = 'schema_version'")?.value;
+    if (version2 !== String(DOCS_SCHEMA_VERSION)) {
+      db.exec("PRAGMA incremental_vacuum");
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
+    db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)").run(
+      "schema_version",
+      String(DOCS_SCHEMA_VERSION)
+    );
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+  _docsDb = db;
+  _docsDbPath = dbPath;
+  logger.info("Docs database initialized");
+  return db;
+}
+function migrateOldDocVectors(db) {
+  const oldTables = () => OLD_DOC_VECTOR_TABLES.filter((table) => tableExists(db, table));
+  if (oldTables().length === 0) return;
+  const started = Date.now();
+  let moved = 0;
+  inTransaction(db, () => {
+    for (const table of oldTables()) moved += moveDocVectors(db, table);
+    db.exec(`CREATE VIEW IF NOT EXISTS ${OLD_DOC_VECTOR_TABLES[0]} AS SELECT * FROM "${RESTART_MESSAGE}"`);
+  });
+  logger.info(`Moved ${moved} doc vectors to ${DOC_VECTORS} in ${Date.now() - started} ms`);
+}
+function moveDocVectors(db, table) {
+  const identity = getStoredIdentity(db);
+  const dimensions = vectorTableDimensions(db, table);
+  let moved = 0;
+  if (identity && identity.dimensions !== dimensions) {
+    logger.warn(`Dropping ${table} (${dimensions}d): incompatible with the current index (${identity.dimensions}d)`);
+  } else {
+    if (!tableExists(db, DOC_VECTORS)) db.exec(createDocVectorsTable(dimensions));
+    const oldVector = db.prepare(`SELECT embedding FROM ${table} WHERE chunk_id = ?`);
+    const existing = db.prepare(`SELECT 1 FROM ${DOC_VECTORS} WHERE chunk_id = ?`);
+    const insert = insertDocVector(db);
+    for (const c of allRows(db, "SELECT chunk_id, category, file_path FROM doc_chunks")) {
+      const id = BigInt(c.chunk_id);
+      const vector = oldVector.get(id);
+      if (!vector) continue;
+      if (!existing.get(id)) {
+        insert.run(id, c.category, c.file_path, quantize(new Float32Array(vector.embedding.slice().buffer)));
+        moved++;
+      }
+      if (!existing.get(id)) throw new Error(`souvenir: the vector of doc chunk ${id} was not moved: nothing changed`);
+    }
+  }
+  db.exec(`DROP TABLE ${table}`);
+  return moved;
+}
+function insertDocVector(db) {
+  return db.prepare(`INSERT INTO ${DOC_VECTORS} (chunk_id, category, file_path, embedding) VALUES (?, ?, ?, vec_int8(?))`);
+}
+function migrateDocChunksTable(db) {
+  const hasEmbedText = () => allRows(db, "PRAGMA table_info(doc_chunks)").some((c) => c.name === "embed_text");
+  if (!hasEmbedText()) return;
+  const migrated = inTransaction(db, () => {
+    if (!hasEmbedText()) return false;
+    db.exec(`
+      ${docChunksTableSql("doc_chunks_new")}
+      INSERT INTO doc_chunks_new (chunk_id, file_path, category, content_text, start_line, end_line, part, section_path, file_modified)
+        SELECT chunk_id, file_path, category, content_text, start_line, end_line, 0, section_path, file_modified FROM doc_chunks;
+      DROP TABLE doc_chunks;
+      ALTER TABLE doc_chunks_new RENAME TO doc_chunks;
+      DELETE FROM doc_index_state;
+    `);
+    return true;
+  });
+  if (!migrated) return;
+  logger.info(`Doc chunks table migrated to schema ${DOCS_SCHEMA_VERSION}: every file will be indexed again`);
+}
+function prepareDocsVectorIndex(projectRoot, identity, options = {}) {
+  const db = getDocsDb(projectRoot);
+  if (!options.resetAll) {
+    assertSameIdentity(getStoredIdentity(db), identity, "docs", DOCS_REBUILD_HINT);
+  }
+  inTransaction(db, () => {
+    if (options.resetAll) {
+      if (tableExists(db, DOC_VECTORS)) db.exec(`DROP TABLE ${DOC_VECTORS}`);
+      db.prepare("DELETE FROM doc_chunks").run();
+      db.prepare("DELETE FROM doc_sections").run();
+      db.prepare("DELETE FROM doc_index_state").run();
+    }
+    if (!tableExists(db, DOC_VECTORS)) db.exec(createDocVectorsTable(identity.dimensions));
+    setStoredIdentity(db, identity);
+  });
+}
+function assertDocsSearchable(projectRoot, identity) {
+  const db = getDocsDb(projectRoot);
+  const stored = getStoredIdentity(db);
+  if (!stored || !tableExists(db, DOC_VECTORS)) {
+    throw new IndexMismatchError('No docs index found. Add sources with souvenir_docs action="add", then action="build".');
+  }
+  assertSameIdentity(stored, identity, "docs", DOCS_REBUILD_HINT);
+}
+function getDocsIndexIdentity(projectRoot) {
+  return getStoredIdentity(getDocsDb(projectRoot));
+}
+function closeDocsDb() {
+  if (_docsDb) {
+    _docsDb.close();
+    _docsDb = null;
+    _docsDbPath = null;
+  }
+}
+function docsDbExists(projectRoot) {
+  return existsSync3(getLocalDocsDbPath(projectRoot));
+}
+function getDocSources(projectRoot) {
+  const db = getDocsDb(projectRoot);
+  return allRows(db, "SELECT * FROM doc_sources ORDER BY added_at");
+}
+function addDocSource(projectRoot, path, type, pattern, category) {
+  const db = getDocsDb(projectRoot);
+  const result = db.prepare(`
+    INSERT INTO doc_sources (path, type, pattern, category, recursive, added_at)
+    VALUES (?, ?, ?, ?, 1, ?)
+  `).run(path, type, pattern || null, category || null, (/* @__PURE__ */ new Date()).toISOString());
+  const row = getRow(db, "SELECT * FROM doc_sources WHERE source_id = ?", result.lastInsertRowid);
+  if (!row) {
+    throw new Error(`Doc source ${result.lastInsertRowid} not found right after insertion`);
+  }
+  return row;
+}
+function removeDocSource(projectRoot, sourceId) {
+  const db = getDocsDb(projectRoot);
+  const result = db.prepare("DELETE FROM doc_sources WHERE source_id = ?").run(sourceId);
+  return result.changes > 0;
+}
+function insertDocChunks(projectRoot, chunks, embeddings) {
+  const db = getDocsDb(projectRoot);
+  if (chunks.length !== embeddings.length) {
+    throw new Error(`Chunk count (${chunks.length}) doesn't match embedding count (${embeddings.length})`);
+  }
+  const insertChunk = db.prepare(`
+    INSERT OR IGNORE INTO doc_chunks (file_path, category, content_text, start_line, end_line, part, section_path, file_modified)
+    VALUES (@file_path, @category, @content_text, @start_line, @end_line, @part, @section_path, @file_modified)
+  `);
+  const insertVec = insertDocVector(db);
+  let inserted = 0;
+  inTransaction(db, () => {
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      const result = insertChunk.run({
+        file_path: chunk.file_path,
+        category: chunk.category,
+        content_text: chunk.content_text,
+        start_line: chunk.start_line,
+        end_line: chunk.end_line,
+        part: chunk.part,
+        section_path: chunk.section_path,
+        file_modified: chunk.file_modified
+      });
+      if (result.changes > 0) {
+        insertVec.run(BigInt(result.lastInsertRowid), chunk.category, chunk.file_path, quantize(embeddings[i]));
+        inserted++;
+      }
+    }
+  });
+  return inserted;
+}
+function insertDocSections(projectRoot, sections) {
+  const db = getDocsDb(projectRoot);
+  const insert = db.prepare(`
+    INSERT INTO doc_sections (file_path, heading, level, start_line, end_line, section_path)
+    VALUES (@file_path, @heading, @level, @start_line, @end_line, @section_path)
+  `);
+  inTransaction(db, () => {
+    for (const section of sections) {
+      insert.run({
+        file_path: section.file_path,
+        heading: section.heading,
+        level: section.level,
+        start_line: section.start_line,
+        end_line: section.end_line,
+        section_path: section.section_path
+      });
+    }
+  });
+}
+function getDocSections(projectRoot, filePath) {
+  const db = getDocsDb(projectRoot);
+  return allRows(db, "SELECT * FROM doc_sections WHERE file_path = ? ORDER BY start_line", filePath);
+}
+function searchDocsSemantic(projectRoot, identity, queryEmbedding, options = {}) {
+  assertDocsSearchable(projectRoot, identity);
+  const db = getDocsDb(projectRoot);
+  const filters = [];
+  const params = [quantize(queryEmbedding), options.topK || 10];
+  if (options.category) {
+    filters.push("category = ?");
+    params.push(options.category);
+  }
+  if (options.filePath) {
+    filters.push("file_path = ?");
+    params.push(options.filePath);
+  }
+  return db.prepare(`
+    SELECT c.*, v.distance
+    FROM (
+      SELECT chunk_id, distance FROM ${DOC_VECTORS}
+      WHERE embedding MATCH vec_int8(?) AND k = ?${filters.map((f) => ` AND ${f}`).join("")}
+    ) v
+    JOIN doc_chunks c ON c.chunk_id = v.chunk_id
+    ORDER BY v.distance
+  `).all(...params);
+}
+function getDocIndexState(projectRoot, filePath) {
+  const db = getDocsDb(projectRoot);
+  return getRow(db, "SELECT * FROM doc_index_state WHERE file_path = ?", filePath);
+}
+function setDocIndexState(projectRoot, filePath, fileSize, fileMtime) {
+  const db = getDocsDb(projectRoot);
+  db.prepare(`
+    INSERT OR REPLACE INTO doc_index_state (file_path, file_size, file_mtime, indexed_at)
+    VALUES (?, ?, ?, ?)
+  `).run(filePath, fileSize, fileMtime, (/* @__PURE__ */ new Date()).toISOString());
+}
+function clearDocFile(projectRoot, filePath) {
+  const db = getDocsDb(projectRoot);
+  inTransaction(db, () => {
+    const chunkIds = db.prepare("SELECT chunk_id FROM doc_chunks WHERE file_path = ?").all(filePath);
+    if (tableExists(db, DOC_VECTORS)) {
+      const deleteVector = db.prepare(`DELETE FROM ${DOC_VECTORS} WHERE chunk_id = ?`);
+      for (const { chunk_id } of chunkIds) {
+        deleteVector.run(BigInt(chunk_id));
+      }
+    }
+    db.prepare("DELETE FROM doc_chunks WHERE file_path = ?").run(filePath);
+    db.prepare("DELETE FROM doc_sections WHERE file_path = ?").run(filePath);
+    db.prepare("DELETE FROM doc_index_state WHERE file_path = ?").run(filePath);
+  });
+}
+function clearAllDocs(projectRoot) {
+  const db = getDocsDb(projectRoot);
+  inTransaction(db, () => {
+    if (tableExists(db, DOC_VECTORS)) db.prepare(`DELETE FROM ${DOC_VECTORS}`).run();
+    db.prepare("DELETE FROM doc_chunks").run();
+    db.prepare("DELETE FROM doc_sections").run();
+    db.prepare("DELETE FROM doc_index_state").run();
+  });
+  docsIncrementalVacuum(projectRoot);
+}
+function docsIncrementalVacuum(projectRoot) {
+  try {
+    const db = getDocsDb(projectRoot);
+    db.exec("PRAGMA incremental_vacuum");
+  } catch (err) {
+    logger.error("Docs incremental vacuum error:", err);
+  }
+}
+function docsFullVacuum(projectRoot) {
+  const db = getDocsDb(projectRoot);
+  db.exec("VACUUM");
+}
+function indexedFileCounts(projectRoot) {
+  if (!docsDbExists(projectRoot)) return [];
+  const db = openReadOnly(getLocalDocsDbPath(projectRoot));
+  try {
+    return allRows(db, "SELECT category, COUNT(DISTINCT file_path) AS files FROM doc_chunks GROUP BY category ORDER BY files DESC");
+  } finally {
+    db.close();
+  }
+}
+function getDocsIndexStatus(projectRoot) {
+  const db = getDocsDb(projectRoot);
+  const chunkCount = db.prepare("SELECT COUNT(*) as cnt FROM doc_chunks").get().cnt;
+  const fileCount = db.prepare("SELECT COUNT(*) as cnt FROM doc_index_state").get().cnt;
+  const sectionCount = db.prepare("SELECT COUNT(*) as cnt FROM doc_sections").get().cnt;
+  const categories = db.prepare(`
+    SELECT category, COUNT(*) as chunk_count
+    FROM doc_chunks
+    GROUP BY category
+  `).all();
+  const sources = allRows(db, "SELECT * FROM doc_sources ORDER BY added_at");
+  const dbPath = getLocalDocsDbPath(projectRoot);
+  let dbSizeBytes = 0;
+  try {
+    dbSizeBytes = fsStatSync(dbPath).size;
+  } catch {
+  }
+  return {
+    totalChunks: chunkCount,
+    totalFiles: fileCount,
+    totalSections: sectionCount,
+    categories: categories.map((c) => ({ category: c.category, chunkCount: c.chunk_count })),
+    sources,
+    dbSizeBytes
+  };
+}
+function insertSnapshot(projectRoot, filePath, content, contentHash, fileSize) {
+  const db = getDocsDb(projectRoot);
+  const latest = db.prepare(
+    "SELECT content_hash FROM doc_snapshots WHERE file_path = ? ORDER BY created_at DESC LIMIT 1"
+  ).get(filePath);
+  if (latest && latest.content_hash === contentHash) {
+    return false;
+  }
+  db.prepare(
+    "INSERT INTO doc_snapshots (file_path, content, content_hash, file_size, created_at) VALUES (?, ?, ?, ?, ?)"
+  ).run(filePath, content, contentHash, fileSize, (/* @__PURE__ */ new Date()).toISOString());
+  return true;
+}
+function getSnapshotsForFile(projectRoot, filePath, limit = 50) {
+  const db = getDocsDb(projectRoot);
+  return allRows(
+    db,
+    "SELECT snapshot_id, file_path, content_hash, file_size, created_at FROM doc_snapshots WHERE file_path = ? ORDER BY created_at DESC LIMIT ?",
+    filePath,
+    limit
+  );
+}
+function getVersionedFiles(projectRoot) {
+  const db = getDocsDb(projectRoot);
+  return db.prepare(`
+    SELECT file_path, COUNT(*) as snapshot_count,
+           MAX(created_at) as latest, MIN(created_at) as oldest
+    FROM doc_snapshots
+    GROUP BY file_path
+    ORDER BY latest DESC
+  `).all();
+}
+function getSnapshotContent(projectRoot, snapshotId) {
+  const db = getDocsDb(projectRoot);
+  return getRow(db, "SELECT * FROM doc_snapshots WHERE snapshot_id = ?", snapshotId);
+}
+function cleanupOldSnapshots(projectRoot, maxAgeDays) {
+  const db = getDocsDb(projectRoot);
+  const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1e3).toISOString();
+  const result = db.prepare("DELETE FROM doc_snapshots WHERE created_at < ?").run(cutoff);
+  const deleted = Number(result.changes);
+  if (deleted > 0) {
+    docsIncrementalVacuum(projectRoot);
+  }
+  return deleted;
+}
+function getSnapshotStats(projectRoot) {
+  const db = getDocsDb(projectRoot);
+  const total = db.prepare("SELECT COUNT(*) as cnt FROM doc_snapshots").get();
+  const files = db.prepare("SELECT COUNT(DISTINCT file_path) as cnt FROM doc_snapshots").get();
+  const size = db.prepare("SELECT COALESCE(SUM(LENGTH(content)), 0) as total FROM doc_snapshots").get();
+  return {
+    totalSnapshots: total.cnt,
+    totalFiles: files.cnt,
+    totalSizeBytes: size.total
+  };
+}
+function getDocsChunkCount(projectRoot, category) {
+  try {
+    const dbPath = getLocalDocsDbPath(projectRoot);
+    if (!existsSync3(dbPath)) return 0;
+    const db = getDocsDb(projectRoot);
+    if (category) {
+      const row2 = db.prepare("SELECT COUNT(*) as cnt FROM doc_chunks WHERE category = ?").get(category);
+      return row2?.cnt ?? 0;
+    }
+    const row = db.prepare("SELECT COUNT(*) as cnt FROM doc_chunks").get();
+    return row?.cnt ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+// src/embedding/ollama.ts
+var MAX_BATCH_SIZE = 64;
+var REQUEST_TIMEOUT_MS = 12e4;
+var OllamaEmbeddingProvider = class extends BaseEmbeddingProvider {
+  constructor(settings) {
+    super(settings, MAX_BATCH_SIZE);
+  }
+  async prepare() {
+    logger.info(`Connecting to Ollama at ${this.settings.url}...`);
+    const models = await this.listModels();
+    if (models === null) {
+      throw new Error(
+        `Ollama is not running at ${this.settings.url}. Start it with "ollama serve" or install from https://ollama.com`
+      );
+    }
+    const { model } = this.settings;
+    if (!models.some((m) => m === model || m === `${model}:latest`)) {
+      logger.info(`Model "${model}" not found. Pulling...`);
+      await this.pullModel();
+      logger.info(`Model "${model}" pulled successfully.`);
+    }
+  }
+  /** Installed model names, or null when the server does not answer. */
+  async listModels() {
+    try {
+      const response = await fetch(`${this.settings.url}/api/tags`, {
+        signal: AbortSignal.timeout(5e3)
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      return (data.models ?? []).map((m) => m.name);
+    } catch {
+      return null;
+    }
+  }
+  async pullModel() {
+    const { model } = this.settings;
+    try {
+      const response = await fetch(`${this.settings.url}/api/pull`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: model, stream: false }),
+        signal: AbortSignal.timeout(6e5)
+        // 10 min for pull
+      });
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Pull failed (${response.status}): ${errText}`);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("Pull failed")) throw err;
+      throw new Error(
+        `Failed to pull model "${model}" from Ollama. Ensure Ollama is running and try manually: ollama pull ${model}
+Error: ${err instanceof Error ? err.message : err}`
+      );
+    }
+  }
+  async request(texts, retries = 3) {
+    for (let attempt = 0; attempt < retries; attempt++) {
+      try {
+        const response = await fetch(`${this.settings.url}/api/embed`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: this.settings.model,
+            input: texts,
+            ...this.settings.dimensions !== void 0 && { dimensions: this.settings.dimensions }
+          }),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        });
+        if (!response.ok) {
+          const errText = await response.text();
+          if (response.status === 404 && attempt === 0) {
+            logger.warn(`Model "${this.settings.model}" not loaded. Attempting pull...`);
+            await this.pullModel();
+            continue;
+          }
+          throw new Error(`Ollama embed API error (${response.status}): ${errText}`);
+        }
+        const data = await response.json();
+        if (!data.embeddings || data.embeddings.length !== texts.length) {
+          throw new Error(
+            `Unexpected Ollama response: expected ${texts.length} embeddings, got ${data.embeddings?.length ?? 0}`
+          );
+        }
+        return data.embeddings;
+      } catch (err) {
+        if (attempt === retries - 1) throw err;
+        const isRetryable = err instanceof Error && (err.message.includes("ECONNREFUSED") || err.message.includes("ECONNRESET") || err.message.includes("timeout"));
+        if (!isRetryable) throw err;
+        const delay = Math.pow(2, attempt) * 1e3;
+        logger.warn(`Ollama request failed, retrying in ${delay}ms:`, err);
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+    throw new Error("All retries exhausted");
+  }
+};
+
+// src/embedding/openai.ts
+var MAX_BATCH_SIZE2 = 100;
+var OpenAIEmbeddingProvider = class extends BaseEmbeddingProvider {
+  constructor(settings) {
+    super(settings, MAX_BATCH_SIZE2);
+  }
+  async prepare() {
+    logger.info(`Using OpenAI-compatible embeddings at ${this.settings.url} (model ${this.settings.model})`);
+  }
+  async request(texts, retries = 3) {
+    for (let attempt = 0; attempt < retries; attempt++) {
+      try {
+        const response = await fetch(`${this.settings.url}/embeddings`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...this.settings.apiKey && { Authorization: `Bearer ${this.settings.apiKey}` }
+          },
+          body: JSON.stringify({
+            model: this.settings.model,
+            input: texts,
+            ...this.settings.dimensions !== void 0 && { dimensions: this.settings.dimensions }
+          })
+        });
+        if (!response.ok) {
+          const error62 = await response.text();
+          if (response.status === 429 && attempt < retries - 1) {
+            const delay = Math.pow(2, attempt) * 1e3;
+            logger.warn(`Rate limited, retrying in ${delay}ms...`);
+            await new Promise((r) => setTimeout(r, delay));
+            continue;
+          }
+          const hint = response.status === 401 || response.status === 403 ? " Check the embedding_api_key option." : "";
+          throw new Error(`Embedding API error at ${this.settings.url} (${response.status}): ${error62}${hint}`);
+        }
+        const data = await response.json();
+        if (!Array.isArray(data.data) || data.data.length !== texts.length) {
+          throw new Error(
+            `Unexpected embedding API response: expected ${texts.length} embeddings, got ${data.data?.length ?? 0}`
+          );
+        }
+        return data.data.sort((a, b) => a.index - b.index).map((d) => d.embedding);
+      } catch (err) {
+        if (attempt === retries - 1) throw err;
+        const delay = Math.pow(2, attempt) * 1e3;
+        logger.warn(`API error, retrying in ${delay}ms:`, err);
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+    throw new Error("All retries exhausted");
+  }
+};
+
+// src/tools/helpers.ts
+function createProgressNotifier(ctx) {
+  const token = ctx?.mcpReq._meta?.progressToken;
+  if (!ctx || token === void 0) return void 0;
+  let firstSent = false;
+  return (p) => {
+    const hint = !firstSent ? ' \u2014 Press Esc to stop waiting (indexation continues in background). Use mode="text" for immediate results.' : "";
+    firstSent = true;
+    ctx.mcpReq.notify({
+      method: "notifications/progress",
+      params: {
+        progressToken: token,
+        progress: p.current,
+        total: p.total,
+        message: `${p.phase}: ${p.current}/${p.total}${p.detail ? ` (${p.detail})` : ""}${hint}`
+      }
+    }).catch(() => {
+    });
+  };
+}
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function createEmbeddingProvider(config2) {
+  switch (config2.embedding.provider) {
+    case "ollama":
+      return new OllamaEmbeddingProvider(config2.embedding);
+    case "openai":
+      return new OpenAIEmbeddingProvider(config2.embedding);
+  }
+}
+var _singletonProvider = null;
+var _singletonSettingsKey = null;
+function getOrCreateProvider(config2) {
+  const settingsKey = JSON.stringify(config2.embedding);
+  if (_singletonProvider && _singletonSettingsKey === settingsKey) {
+    return _singletonProvider;
+  }
+  if (_singletonProvider) {
+    _singletonProvider.dispose().catch(() => {
+    });
+  }
+  _singletonProvider = createEmbeddingProvider(config2);
+  _singletonSettingsKey = settingsKey;
+  return _singletonProvider;
+}
+async function disposeSingletonProvider() {
+  if (_singletonProvider) {
+    await _singletonProvider.dispose();
+    _singletonProvider = null;
+    _singletonSettingsKey = null;
+  }
+}
+
+// src/instructions.ts
+var INTRO = `souvenir searches this user's past Claude Code conversations and the project's indexed files. It archives every session in full, so sessions stay searchable and readable after Claude Code deletes its own transcripts (after 30 days by default).`;
+var GUIDE = `- When the user refers to earlier work ("like we did for X", "as decided last time", "the previous version"), search with souvenir_search before asking them or looking elsewhere, then souvenir_read around_uuid for the full context.
+- After a context compaction, when the summary lacks a detail (a decision, an error message, a value), find it in the current session (souvenir_search with session_id "current") instead of asking the user to repeat it.
+- For an overview of a directory, use souvenir_tree rather than chains of ls/find/Glob: one call, noise hidden, with line counts (show_lines), recent changes (show_modified) and an extension filter (pattern).
+- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (per project, on request: "list" shows them), snapshotted at most every ~30 s while Claude Code works, for 3 days. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike a git checkout, which discards uncommitted work for good.
+- For work done in another project, search with project "all" (souvenir_projects lists them).
+- To learn why some code or a commit changed, search the commit hash or the file name in the conversations: the session that made the change holds the reason.
+- Past sessions are also resources (souvenir://session/<session_id>) that the user can cite with @; the @ list holds the 50 most recent of the project, souvenir_sessions lists them all, page by page.`;
+function buildInstructions() {
+  return `${INTRO}
+
+${indexedFilesLine()}${GUIDE}`;
+}
+function indexedFilesLine() {
+  try {
+    const counts = indexedFileCounts(getConfig().cwd);
+    if (counts.length === 0) return "";
+    const files = counts.reduce((sum, c) => sum + c.files, 0);
+    return `- This project has ${files} indexed file(s) (${counts.map((c) => c.category).join(", ")}): souvenir_search source "all" searches conversations and files, "project" files only.
+`;
+  } catch (err) {
+    logger.warn(`Cannot tell whether the project has indexed files: ${errorMessage(err)}`);
+    return "";
+  }
+}
+
+// src/archive/store.ts
+import { inflateRawSync } from "zlib";
+
 // src/db/store.ts
+import { existsSync as existsSync4, statSync as fsStatSync2 } from "fs";
+import { isAbsolute as isAbsolute2, relative, sep } from "path";
 var _db = null;
 var REBUILD_HINT = 'rebuild it with souvenir_index action="rebuild" project="all" (re-embeds every indexed chunk)';
 var PENDING_VECTORS_KEY = "pending_vectors:";
@@ -37535,7 +38295,7 @@ function getIndexStatus(projectDir) {
   const totalChunks = chunkStats.reduce((sum, r) => sum + r.chunk_count, 0);
   let dbSizeBytes = 0;
   try {
-    dbSizeBytes = fsStatSync(getDbPath()).size;
+    dbSizeBytes = fsStatSync2(getDbPath()).size;
   } catch {
   }
   return {
@@ -37633,7 +38393,7 @@ function fullVacuum() {
 function getProjectChunkCount(projectDir) {
   try {
     const dbPath = getDbPath();
-    if (!existsSync2(dbPath)) return 0;
+    if (!existsSync4(dbPath)) return 0;
     const db = getDb();
     const row = db.prepare("SELECT COUNT(*) as cnt FROM chunk_rows WHERE project_dir = ?").get(projectDir);
     return row?.cnt ?? 0;
@@ -37825,13 +38585,13 @@ function isToolResultEntry(entry) {
 }
 
 // src/transcript/discovery.ts
-import { readFileSync, readdirSync, existsSync as existsSync3, statSync } from "fs";
-import { join as join2, basename, relative as relative2, sep as sep2 } from "path";
+import { readFileSync, readdirSync, existsSync as existsSync5, statSync } from "fs";
+import { join as join4, basename, relative as relative2, sep as sep2 } from "path";
 var indexCache = /* @__PURE__ */ new Map();
 var SESSION_DIR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function listProjectDirsOnDisk() {
   const projectsDir = getProjectsDir();
-  if (!existsSync3(projectsDir)) return [];
+  if (!existsSync5(projectsDir)) return [];
   return readdirSync(projectsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
 }
 function projectFolder(projectDir) {
@@ -37839,8 +38599,8 @@ function projectFolder(projectDir) {
 }
 function loadSessionIndex(projectDir) {
   const folder = projectFolder(projectDir);
-  const indexPath = folder && join2(folder, "sessions-index.json");
-  if (!indexPath || !existsSync3(indexPath)) {
+  const indexPath = folder && join4(folder, "sessions-index.json");
+  if (!indexPath || !existsSync5(indexPath)) {
     logger.debug(`No sessions-index.json for ${projectDir}`);
     return null;
   }
@@ -37866,7 +38626,7 @@ function listSourceFiles(projectDir) {
   if (!dir) return { transcripts, attachments };
   const keyOf = (path) => relative2(getProjectsDir(), path).split(sep2).join("/");
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join2(dir, entry.name);
+    const path = join4(dir, entry.name);
     if (entry.isFile() && entry.name.endsWith(".jsonl")) {
       transcripts.push({ path, fileKey: keyOf(path), sessionId: basename(entry.name, ".jsonl"), parentSessionId: null });
       continue;
@@ -37888,7 +38648,7 @@ function listSourceFiles(projectDir) {
 function walkFiles(dir) {
   const files = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join2(dir, entry.name);
+    const path = join4(dir, entry.name);
     if (entry.isDirectory()) files.push(...walkFiles(path));
     else if (entry.isFile()) files.push(path);
   }
@@ -38958,49 +39718,6 @@ function formatToolsOutput(records) {
   return lines.join("\n");
 }
 
-// src/config.ts
-import { existsSync as existsSync4 } from "fs";
-import { join as join3 } from "path";
-var PROVIDER_DEFAULTS = {
-  ollama: { url: "http://localhost:11434", model: "embeddinggemma" },
-  openai: { url: "https://api.openai.com/v1", model: "text-embedding-3-small" }
-};
-var _config = null;
-function resolvePathToProject(path) {
-  const projectDir = cwdToProjectDir(path);
-  const projectPath = join3(getProjectsDir(), projectDir);
-  if (existsSync4(projectPath)) {
-    return projectDir;
-  }
-  return null;
-}
-function getConfig() {
-  if (_config) return _config;
-  const fromEnv = process.env.CLAUDE_PROJECT_DIR;
-  const cwd = fromEnv || process.cwd();
-  const options = readPluginOptions();
-  const defaults = PROVIDER_DEFAULTS[options.embeddingProvider];
-  const detectedProject = resolvePathToProject(cwd);
-  const source = fromEnv ? "CLAUDE_PROJECT_DIR" : "working directory (CLAUDE_PROJECT_DIR not set)";
-  if (detectedProject) {
-    logger.info(`Current project from ${source}: ${detectedProject}`);
-  } else {
-    logger.info(`${source} "${cwd}" has no Claude Code history: no current project.`);
-  }
-  _config = {
-    cwd,
-    currentProject: detectedProject,
-    embedding: {
-      provider: options.embeddingProvider,
-      url: (options.embeddingUrl ?? defaults.url).replace(/\/+$/, ""),
-      model: options.embeddingModel ?? defaults.model,
-      dimensions: options.embeddingDimensions,
-      apiKey: options.embeddingApiKey
-    }
-  };
-  return _config;
-}
-
 // src/embedding/chunker.ts
 var EMBED_WINDOW_CHARS = 1600;
 var WINDOW_OVERLAP_CHARS = 200;
@@ -39160,210 +39877,26 @@ function rebuildText(chunk, cache) {
   return source.text.slice(chunk.text_start, chunk.text_end);
 }
 
-// src/embedding/ollama.ts
-var MAX_BATCH_SIZE = 64;
-var REQUEST_TIMEOUT_MS = 12e4;
-var OllamaEmbeddingProvider = class extends BaseEmbeddingProvider {
-  constructor(settings) {
-    super(settings, MAX_BATCH_SIZE);
-  }
-  async prepare() {
-    logger.info(`Connecting to Ollama at ${this.settings.url}...`);
-    const models = await this.listModels();
-    if (models === null) {
-      throw new Error(
-        `Ollama is not running at ${this.settings.url}. Start it with "ollama serve" or install from https://ollama.com`
-      );
-    }
-    const { model } = this.settings;
-    if (!models.some((m) => m === model || m === `${model}:latest`)) {
-      logger.info(`Model "${model}" not found. Pulling...`);
-      await this.pullModel();
-      logger.info(`Model "${model}" pulled successfully.`);
-    }
-  }
-  /** Installed model names, or null when the server does not answer. */
-  async listModels() {
-    try {
-      const response = await fetch(`${this.settings.url}/api/tags`, {
-        signal: AbortSignal.timeout(5e3)
-      });
-      if (!response.ok) return null;
-      const data = await response.json();
-      return (data.models ?? []).map((m) => m.name);
-    } catch {
-      return null;
-    }
-  }
-  async pullModel() {
-    const { model } = this.settings;
-    try {
-      const response = await fetch(`${this.settings.url}/api/pull`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: model, stream: false }),
-        signal: AbortSignal.timeout(6e5)
-        // 10 min for pull
-      });
-      if (!response.ok) {
-        const errText = await response.text();
-        throw new Error(`Pull failed (${response.status}): ${errText}`);
-      }
-    } catch (err) {
-      if (err instanceof Error && err.message.startsWith("Pull failed")) throw err;
-      throw new Error(
-        `Failed to pull model "${model}" from Ollama. Ensure Ollama is running and try manually: ollama pull ${model}
-Error: ${err instanceof Error ? err.message : err}`
-      );
-    }
-  }
-  async request(texts, retries = 3) {
-    for (let attempt = 0; attempt < retries; attempt++) {
-      try {
-        const response = await fetch(`${this.settings.url}/api/embed`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: this.settings.model,
-            input: texts,
-            ...this.settings.dimensions !== void 0 && { dimensions: this.settings.dimensions }
-          }),
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-        });
-        if (!response.ok) {
-          const errText = await response.text();
-          if (response.status === 404 && attempt === 0) {
-            logger.warn(`Model "${this.settings.model}" not loaded. Attempting pull...`);
-            await this.pullModel();
-            continue;
-          }
-          throw new Error(`Ollama embed API error (${response.status}): ${errText}`);
-        }
-        const data = await response.json();
-        if (!data.embeddings || data.embeddings.length !== texts.length) {
-          throw new Error(
-            `Unexpected Ollama response: expected ${texts.length} embeddings, got ${data.embeddings?.length ?? 0}`
-          );
-        }
-        return data.embeddings;
-      } catch (err) {
-        if (attempt === retries - 1) throw err;
-        const isRetryable = err instanceof Error && (err.message.includes("ECONNREFUSED") || err.message.includes("ECONNRESET") || err.message.includes("timeout"));
-        if (!isRetryable) throw err;
-        const delay = Math.pow(2, attempt) * 1e3;
-        logger.warn(`Ollama request failed, retrying in ${delay}ms:`, err);
-        await new Promise((r) => setTimeout(r, delay));
-      }
-    }
-    throw new Error("All retries exhausted");
-  }
-};
-
-// src/embedding/openai.ts
-var MAX_BATCH_SIZE2 = 100;
-var OpenAIEmbeddingProvider = class extends BaseEmbeddingProvider {
-  constructor(settings) {
-    super(settings, MAX_BATCH_SIZE2);
-  }
-  async prepare() {
-    logger.info(`Using OpenAI-compatible embeddings at ${this.settings.url} (model ${this.settings.model})`);
-  }
-  async request(texts, retries = 3) {
-    for (let attempt = 0; attempt < retries; attempt++) {
-      try {
-        const response = await fetch(`${this.settings.url}/embeddings`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...this.settings.apiKey && { Authorization: `Bearer ${this.settings.apiKey}` }
-          },
-          body: JSON.stringify({
-            model: this.settings.model,
-            input: texts,
-            ...this.settings.dimensions !== void 0 && { dimensions: this.settings.dimensions }
-          })
-        });
-        if (!response.ok) {
-          const error62 = await response.text();
-          if (response.status === 429 && attempt < retries - 1) {
-            const delay = Math.pow(2, attempt) * 1e3;
-            logger.warn(`Rate limited, retrying in ${delay}ms...`);
-            await new Promise((r) => setTimeout(r, delay));
-            continue;
-          }
-          const hint = response.status === 401 || response.status === 403 ? " Check the embedding_api_key option." : "";
-          throw new Error(`Embedding API error at ${this.settings.url} (${response.status}): ${error62}${hint}`);
-        }
-        const data = await response.json();
-        if (!Array.isArray(data.data) || data.data.length !== texts.length) {
-          throw new Error(
-            `Unexpected embedding API response: expected ${texts.length} embeddings, got ${data.data?.length ?? 0}`
-          );
-        }
-        return data.data.sort((a, b) => a.index - b.index).map((d) => d.embedding);
-      } catch (err) {
-        if (attempt === retries - 1) throw err;
-        const delay = Math.pow(2, attempt) * 1e3;
-        logger.warn(`API error, retrying in ${delay}ms:`, err);
-        await new Promise((r) => setTimeout(r, delay));
-      }
-    }
-    throw new Error("All retries exhausted");
-  }
-};
-
-// src/tools/helpers.ts
-function createProgressNotifier(ctx) {
-  const token = ctx?.mcpReq._meta?.progressToken;
-  if (!ctx || token === void 0) return void 0;
-  let firstSent = false;
-  return (p) => {
-    const hint = !firstSent ? ' \u2014 Press Esc to stop waiting (indexation continues in background). Use mode="text" for immediate results.' : "";
-    firstSent = true;
-    ctx.mcpReq.notify({
-      method: "notifications/progress",
-      params: {
-        progressToken: token,
-        progress: p.current,
-        total: p.total,
-        message: `${p.phase}: ${p.current}/${p.total}${p.detail ? ` (${p.detail})` : ""}${hint}`
-      }
-    }).catch(() => {
-    });
-  };
-}
-function errorMessage(err) {
-  return err instanceof Error ? err.message : String(err);
-}
-function createEmbeddingProvider(config2) {
-  switch (config2.embedding.provider) {
-    case "ollama":
-      return new OllamaEmbeddingProvider(config2.embedding);
-    case "openai":
-      return new OpenAIEmbeddingProvider(config2.embedding);
+// src/tools/compact-notice.ts
+var CONVERSATION_TOOLS = /* @__PURE__ */ new Set(["souvenir_search", "souvenir_read", "souvenir_sessions", "souvenir_projects"]);
+var CONVERTING = "souvenir is converting its database to a smaller format in the background (once, after an update)";
+var told = false;
+function converting() {
+  try {
+    return isConverting(getDb());
+  } catch {
+    return false;
   }
 }
-var _singletonProvider = null;
-var _singletonSettingsKey = null;
-function getOrCreateProvider(config2) {
-  const settingsKey = JSON.stringify(config2.embedding);
-  if (_singletonProvider && _singletonSettingsKey === settingsKey) {
-    return _singletonProvider;
-  }
-  if (_singletonProvider) {
-    _singletonProvider.dispose().catch(() => {
-    });
-  }
-  _singletonProvider = createEmbeddingProvider(config2);
-  _singletonSettingsKey = settingsKey;
-  return _singletonProvider;
+function conversionNote(tool) {
+  if (told || !CONVERSATION_TOOLS.has(tool) || !converting()) return null;
+  told = true;
+  return `Note: ${CONVERTING}. Nothing is missing from results because of it; calls may only be slower meanwhile. Nothing to do.`;
 }
-async function disposeSingletonProvider() {
-  if (_singletonProvider) {
-    await _singletonProvider.dispose();
-    _singletonProvider = null;
-    _singletonSettingsKey = null;
-  }
+function busyAdvice(message) {
+  if (!/database is locked|SQLITE_BUSY/i.test(message)) return null;
+  const why = converting() ? CONVERTING : "another Claude Code session is writing to it";
+  return `The database is busy: ${why}. Nothing is lost: call this tool again in a few seconds. Do not delete, move or repair the database files.`;
 }
 
 // src/db/indexer.ts
@@ -39607,466 +40140,6 @@ function applySessionDensityBoost(results) {
   return { results, sessionHitCounts };
 }
 
-// src/docs/store.ts
-import { existsSync as existsSync5, statSync as fsStatSync2 } from "fs";
-import { join as join4 } from "path";
-
-// src/docs/schema.ts
-var DOCS_SCHEMA_VERSION = 5;
-function docChunksTableSql(name) {
-  return `CREATE TABLE IF NOT EXISTS ${name} (
-    chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    file_path TEXT NOT NULL,
-    category TEXT NOT NULL CHECK(category IN ('doc', 'code', 'config')),
-    content_text TEXT NOT NULL,
-    start_line INTEGER NOT NULL,
-    end_line INTEGER NOT NULL,
-    part INTEGER NOT NULL DEFAULT 0,
-    section_path TEXT,
-    file_modified TEXT NOT NULL,
-    UNIQUE(file_path, start_line, part)
-  );`;
-}
-var DOCS_CREATE_TABLES = `
-  CREATE TABLE IF NOT EXISTS metadata (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS doc_sources (
-    source_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    path TEXT NOT NULL UNIQUE,
-    type TEXT NOT NULL CHECK(type IN ('file', 'directory')),
-    pattern TEXT,
-    category TEXT CHECK(category IS NULL OR category IN ('doc', 'code', 'config')),
-    recursive INTEGER NOT NULL DEFAULT 1,
-    added_at TEXT NOT NULL
-  );
-
-  ${docChunksTableSql("doc_chunks")}
-
-  CREATE TABLE IF NOT EXISTS doc_sections (
-    section_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    file_path TEXT NOT NULL,
-    heading TEXT NOT NULL,
-    level INTEGER NOT NULL,
-    start_line INTEGER NOT NULL,
-    end_line INTEGER,
-    section_path TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS doc_index_state (
-    file_path TEXT PRIMARY KEY,
-    file_size INTEGER NOT NULL,
-    file_mtime TEXT NOT NULL,
-    indexed_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS doc_snapshots (
-    snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    file_path TEXT NOT NULL,
-    content TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    file_size INTEGER NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_doc_chunks_file ON doc_chunks(file_path);
-  CREATE INDEX IF NOT EXISTS idx_doc_chunks_category ON doc_chunks(category);
-  CREATE INDEX IF NOT EXISTS idx_doc_sections_file ON doc_sections(file_path);
-  CREATE INDEX IF NOT EXISTS idx_snapshots_path ON doc_snapshots(file_path);
-  CREATE INDEX IF NOT EXISTS idx_snapshots_created ON doc_snapshots(created_at);
-`;
-var OLD_DOC_VECTOR_TABLES = ["doc_chunk_vectors", "vec_doc_chunks"];
-var DOC_VECTORS = "doc_vectors";
-function createDocVectorsTable(dimensions) {
-  return `CREATE VIRTUAL TABLE ${DOC_VECTORS} USING vec0 (
-    chunk_id INTEGER PRIMARY KEY,
-    category TEXT,
-    file_path TEXT,
-    embedding int8[${dimensions}] distance_metric=cosine
-  );`;
-}
-
-// src/docs/store.ts
-var _docsDb = null;
-var _docsDbPath = null;
-var DOCS_REBUILD_HINT = 'rebuild it with souvenir_docs action="build" rebuild=true (re-embeds every indexed file)';
-function getLocalDocsDbPath(projectRoot) {
-  return join4(projectRoot, ".claude", "ASymptOmatik", "souvenir", "docs.db");
-}
-function getDocsDb(projectRoot) {
-  const dbPath = getLocalDocsDbPath(projectRoot);
-  if (_docsDb && _docsDbPath === dbPath) return _docsDb;
-  if (_docsDb) {
-    _docsDb.close();
-    _docsDb = null;
-    _docsDbPath = null;
-  }
-  const db = openDatabase(dbPath, "docs");
-  try {
-    db.exec(DOCS_CREATE_TABLES);
-    migrateLegacyIdentity(db);
-    migrateDocChunksTable(db);
-    migrateOldDocVectors(db);
-    const version2 = getRow(db, "SELECT value FROM metadata WHERE key = 'schema_version'")?.value;
-    if (version2 !== String(DOCS_SCHEMA_VERSION)) {
-      db.exec("PRAGMA incremental_vacuum");
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    }
-    db.prepare("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)").run(
-      "schema_version",
-      String(DOCS_SCHEMA_VERSION)
-    );
-  } catch (err) {
-    db.close();
-    throw err;
-  }
-  _docsDb = db;
-  _docsDbPath = dbPath;
-  logger.info("Docs database initialized");
-  return db;
-}
-function migrateOldDocVectors(db) {
-  const oldTables = () => OLD_DOC_VECTOR_TABLES.filter((table) => tableExists(db, table));
-  if (oldTables().length === 0) return;
-  const started = Date.now();
-  let moved = 0;
-  inTransaction(db, () => {
-    for (const table of oldTables()) moved += moveDocVectors(db, table);
-    db.exec(`CREATE VIEW IF NOT EXISTS ${OLD_DOC_VECTOR_TABLES[0]} AS SELECT * FROM "${RESTART_MESSAGE}"`);
-  });
-  logger.info(`Moved ${moved} doc vectors to ${DOC_VECTORS} in ${Date.now() - started} ms`);
-}
-function moveDocVectors(db, table) {
-  const identity = getStoredIdentity(db);
-  const dimensions = vectorTableDimensions(db, table);
-  let moved = 0;
-  if (identity && identity.dimensions !== dimensions) {
-    logger.warn(`Dropping ${table} (${dimensions}d): incompatible with the current index (${identity.dimensions}d)`);
-  } else {
-    if (!tableExists(db, DOC_VECTORS)) db.exec(createDocVectorsTable(dimensions));
-    const oldVector = db.prepare(`SELECT embedding FROM ${table} WHERE chunk_id = ?`);
-    const existing = db.prepare(`SELECT 1 FROM ${DOC_VECTORS} WHERE chunk_id = ?`);
-    const insert = insertDocVector(db);
-    for (const c of allRows(db, "SELECT chunk_id, category, file_path FROM doc_chunks")) {
-      const id = BigInt(c.chunk_id);
-      const vector = oldVector.get(id);
-      if (!vector) continue;
-      if (!existing.get(id)) {
-        insert.run(id, c.category, c.file_path, quantize(new Float32Array(vector.embedding.slice().buffer)));
-        moved++;
-      }
-      if (!existing.get(id)) throw new Error(`souvenir: the vector of doc chunk ${id} was not moved: nothing changed`);
-    }
-  }
-  db.exec(`DROP TABLE ${table}`);
-  return moved;
-}
-function insertDocVector(db) {
-  return db.prepare(`INSERT INTO ${DOC_VECTORS} (chunk_id, category, file_path, embedding) VALUES (?, ?, ?, vec_int8(?))`);
-}
-function migrateDocChunksTable(db) {
-  const hasEmbedText = () => allRows(db, "PRAGMA table_info(doc_chunks)").some((c) => c.name === "embed_text");
-  if (!hasEmbedText()) return;
-  const migrated = inTransaction(db, () => {
-    if (!hasEmbedText()) return false;
-    db.exec(`
-      ${docChunksTableSql("doc_chunks_new")}
-      INSERT INTO doc_chunks_new (chunk_id, file_path, category, content_text, start_line, end_line, part, section_path, file_modified)
-        SELECT chunk_id, file_path, category, content_text, start_line, end_line, 0, section_path, file_modified FROM doc_chunks;
-      DROP TABLE doc_chunks;
-      ALTER TABLE doc_chunks_new RENAME TO doc_chunks;
-      DELETE FROM doc_index_state;
-    `);
-    return true;
-  });
-  if (!migrated) return;
-  logger.info(`Doc chunks table migrated to schema ${DOCS_SCHEMA_VERSION}: every file will be indexed again`);
-}
-function prepareDocsVectorIndex(projectRoot, identity, options = {}) {
-  const db = getDocsDb(projectRoot);
-  if (!options.resetAll) {
-    assertSameIdentity(getStoredIdentity(db), identity, "docs", DOCS_REBUILD_HINT);
-  }
-  inTransaction(db, () => {
-    if (options.resetAll) {
-      if (tableExists(db, DOC_VECTORS)) db.exec(`DROP TABLE ${DOC_VECTORS}`);
-      db.prepare("DELETE FROM doc_chunks").run();
-      db.prepare("DELETE FROM doc_sections").run();
-      db.prepare("DELETE FROM doc_index_state").run();
-    }
-    if (!tableExists(db, DOC_VECTORS)) db.exec(createDocVectorsTable(identity.dimensions));
-    setStoredIdentity(db, identity);
-  });
-}
-function assertDocsSearchable(projectRoot, identity) {
-  const db = getDocsDb(projectRoot);
-  const stored = getStoredIdentity(db);
-  if (!stored || !tableExists(db, DOC_VECTORS)) {
-    throw new IndexMismatchError('No docs index found. Add sources with souvenir_docs action="add", then action="build".');
-  }
-  assertSameIdentity(stored, identity, "docs", DOCS_REBUILD_HINT);
-}
-function getDocsIndexIdentity(projectRoot) {
-  return getStoredIdentity(getDocsDb(projectRoot));
-}
-function closeDocsDb() {
-  if (_docsDb) {
-    _docsDb.close();
-    _docsDb = null;
-    _docsDbPath = null;
-  }
-}
-function docsDbExists(projectRoot) {
-  return existsSync5(getLocalDocsDbPath(projectRoot));
-}
-function getDocSources(projectRoot) {
-  const db = getDocsDb(projectRoot);
-  return allRows(db, "SELECT * FROM doc_sources ORDER BY added_at");
-}
-function addDocSource(projectRoot, path, type, pattern, category) {
-  const db = getDocsDb(projectRoot);
-  const result = db.prepare(`
-    INSERT INTO doc_sources (path, type, pattern, category, recursive, added_at)
-    VALUES (?, ?, ?, ?, 1, ?)
-  `).run(path, type, pattern || null, category || null, (/* @__PURE__ */ new Date()).toISOString());
-  const row = getRow(db, "SELECT * FROM doc_sources WHERE source_id = ?", result.lastInsertRowid);
-  if (!row) {
-    throw new Error(`Doc source ${result.lastInsertRowid} not found right after insertion`);
-  }
-  return row;
-}
-function removeDocSource(projectRoot, sourceId) {
-  const db = getDocsDb(projectRoot);
-  const result = db.prepare("DELETE FROM doc_sources WHERE source_id = ?").run(sourceId);
-  return result.changes > 0;
-}
-function insertDocChunks(projectRoot, chunks, embeddings) {
-  const db = getDocsDb(projectRoot);
-  if (chunks.length !== embeddings.length) {
-    throw new Error(`Chunk count (${chunks.length}) doesn't match embedding count (${embeddings.length})`);
-  }
-  const insertChunk = db.prepare(`
-    INSERT OR IGNORE INTO doc_chunks (file_path, category, content_text, start_line, end_line, part, section_path, file_modified)
-    VALUES (@file_path, @category, @content_text, @start_line, @end_line, @part, @section_path, @file_modified)
-  `);
-  const insertVec = insertDocVector(db);
-  let inserted = 0;
-  inTransaction(db, () => {
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
-      const result = insertChunk.run({
-        file_path: chunk.file_path,
-        category: chunk.category,
-        content_text: chunk.content_text,
-        start_line: chunk.start_line,
-        end_line: chunk.end_line,
-        part: chunk.part,
-        section_path: chunk.section_path,
-        file_modified: chunk.file_modified
-      });
-      if (result.changes > 0) {
-        insertVec.run(BigInt(result.lastInsertRowid), chunk.category, chunk.file_path, quantize(embeddings[i]));
-        inserted++;
-      }
-    }
-  });
-  return inserted;
-}
-function insertDocSections(projectRoot, sections) {
-  const db = getDocsDb(projectRoot);
-  const insert = db.prepare(`
-    INSERT INTO doc_sections (file_path, heading, level, start_line, end_line, section_path)
-    VALUES (@file_path, @heading, @level, @start_line, @end_line, @section_path)
-  `);
-  inTransaction(db, () => {
-    for (const section of sections) {
-      insert.run({
-        file_path: section.file_path,
-        heading: section.heading,
-        level: section.level,
-        start_line: section.start_line,
-        end_line: section.end_line,
-        section_path: section.section_path
-      });
-    }
-  });
-}
-function getDocSections(projectRoot, filePath) {
-  const db = getDocsDb(projectRoot);
-  return allRows(db, "SELECT * FROM doc_sections WHERE file_path = ? ORDER BY start_line", filePath);
-}
-function searchDocsSemantic(projectRoot, identity, queryEmbedding, options = {}) {
-  assertDocsSearchable(projectRoot, identity);
-  const db = getDocsDb(projectRoot);
-  const filters = [];
-  const params = [quantize(queryEmbedding), options.topK || 10];
-  if (options.category) {
-    filters.push("category = ?");
-    params.push(options.category);
-  }
-  if (options.filePath) {
-    filters.push("file_path = ?");
-    params.push(options.filePath);
-  }
-  return db.prepare(`
-    SELECT c.*, v.distance
-    FROM (
-      SELECT chunk_id, distance FROM ${DOC_VECTORS}
-      WHERE embedding MATCH vec_int8(?) AND k = ?${filters.map((f) => ` AND ${f}`).join("")}
-    ) v
-    JOIN doc_chunks c ON c.chunk_id = v.chunk_id
-    ORDER BY v.distance
-  `).all(...params);
-}
-function getDocIndexState(projectRoot, filePath) {
-  const db = getDocsDb(projectRoot);
-  return getRow(db, "SELECT * FROM doc_index_state WHERE file_path = ?", filePath);
-}
-function setDocIndexState(projectRoot, filePath, fileSize, fileMtime) {
-  const db = getDocsDb(projectRoot);
-  db.prepare(`
-    INSERT OR REPLACE INTO doc_index_state (file_path, file_size, file_mtime, indexed_at)
-    VALUES (?, ?, ?, ?)
-  `).run(filePath, fileSize, fileMtime, (/* @__PURE__ */ new Date()).toISOString());
-}
-function clearDocFile(projectRoot, filePath) {
-  const db = getDocsDb(projectRoot);
-  inTransaction(db, () => {
-    const chunkIds = db.prepare("SELECT chunk_id FROM doc_chunks WHERE file_path = ?").all(filePath);
-    if (tableExists(db, DOC_VECTORS)) {
-      const deleteVector = db.prepare(`DELETE FROM ${DOC_VECTORS} WHERE chunk_id = ?`);
-      for (const { chunk_id } of chunkIds) {
-        deleteVector.run(BigInt(chunk_id));
-      }
-    }
-    db.prepare("DELETE FROM doc_chunks WHERE file_path = ?").run(filePath);
-    db.prepare("DELETE FROM doc_sections WHERE file_path = ?").run(filePath);
-    db.prepare("DELETE FROM doc_index_state WHERE file_path = ?").run(filePath);
-  });
-}
-function clearAllDocs(projectRoot) {
-  const db = getDocsDb(projectRoot);
-  inTransaction(db, () => {
-    if (tableExists(db, DOC_VECTORS)) db.prepare(`DELETE FROM ${DOC_VECTORS}`).run();
-    db.prepare("DELETE FROM doc_chunks").run();
-    db.prepare("DELETE FROM doc_sections").run();
-    db.prepare("DELETE FROM doc_index_state").run();
-  });
-  docsIncrementalVacuum(projectRoot);
-}
-function docsIncrementalVacuum(projectRoot) {
-  try {
-    const db = getDocsDb(projectRoot);
-    db.exec("PRAGMA incremental_vacuum");
-  } catch (err) {
-    logger.error("Docs incremental vacuum error:", err);
-  }
-}
-function docsFullVacuum(projectRoot) {
-  const db = getDocsDb(projectRoot);
-  db.exec("VACUUM");
-}
-function getDocsIndexStatus(projectRoot) {
-  const db = getDocsDb(projectRoot);
-  const chunkCount = db.prepare("SELECT COUNT(*) as cnt FROM doc_chunks").get().cnt;
-  const fileCount = db.prepare("SELECT COUNT(*) as cnt FROM doc_index_state").get().cnt;
-  const sectionCount = db.prepare("SELECT COUNT(*) as cnt FROM doc_sections").get().cnt;
-  const categories = db.prepare(`
-    SELECT category, COUNT(*) as chunk_count
-    FROM doc_chunks
-    GROUP BY category
-  `).all();
-  const sources = allRows(db, "SELECT * FROM doc_sources ORDER BY added_at");
-  const dbPath = getLocalDocsDbPath(projectRoot);
-  let dbSizeBytes = 0;
-  try {
-    dbSizeBytes = fsStatSync2(dbPath).size;
-  } catch {
-  }
-  return {
-    totalChunks: chunkCount,
-    totalFiles: fileCount,
-    totalSections: sectionCount,
-    categories: categories.map((c) => ({ category: c.category, chunkCount: c.chunk_count })),
-    sources,
-    dbSizeBytes
-  };
-}
-function insertSnapshot(projectRoot, filePath, content, contentHash, fileSize) {
-  const db = getDocsDb(projectRoot);
-  const latest = db.prepare(
-    "SELECT content_hash FROM doc_snapshots WHERE file_path = ? ORDER BY created_at DESC LIMIT 1"
-  ).get(filePath);
-  if (latest && latest.content_hash === contentHash) {
-    return false;
-  }
-  db.prepare(
-    "INSERT INTO doc_snapshots (file_path, content, content_hash, file_size, created_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(filePath, content, contentHash, fileSize, (/* @__PURE__ */ new Date()).toISOString());
-  return true;
-}
-function getSnapshotsForFile(projectRoot, filePath, limit = 50) {
-  const db = getDocsDb(projectRoot);
-  return allRows(
-    db,
-    "SELECT snapshot_id, file_path, content_hash, file_size, created_at FROM doc_snapshots WHERE file_path = ? ORDER BY created_at DESC LIMIT ?",
-    filePath,
-    limit
-  );
-}
-function getVersionedFiles(projectRoot) {
-  const db = getDocsDb(projectRoot);
-  return db.prepare(`
-    SELECT file_path, COUNT(*) as snapshot_count,
-           MAX(created_at) as latest, MIN(created_at) as oldest
-    FROM doc_snapshots
-    GROUP BY file_path
-    ORDER BY latest DESC
-  `).all();
-}
-function getSnapshotContent(projectRoot, snapshotId) {
-  const db = getDocsDb(projectRoot);
-  return getRow(db, "SELECT * FROM doc_snapshots WHERE snapshot_id = ?", snapshotId);
-}
-function cleanupOldSnapshots(projectRoot, maxAgeDays) {
-  const db = getDocsDb(projectRoot);
-  const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1e3).toISOString();
-  const result = db.prepare("DELETE FROM doc_snapshots WHERE created_at < ?").run(cutoff);
-  const deleted = Number(result.changes);
-  if (deleted > 0) {
-    docsIncrementalVacuum(projectRoot);
-  }
-  return deleted;
-}
-function getSnapshotStats(projectRoot) {
-  const db = getDocsDb(projectRoot);
-  const total = db.prepare("SELECT COUNT(*) as cnt FROM doc_snapshots").get();
-  const files = db.prepare("SELECT COUNT(DISTINCT file_path) as cnt FROM doc_snapshots").get();
-  const size = db.prepare("SELECT COALESCE(SUM(LENGTH(content)), 0) as total FROM doc_snapshots").get();
-  return {
-    totalSnapshots: total.cnt,
-    totalFiles: files.cnt,
-    totalSizeBytes: size.total
-  };
-}
-function getDocsChunkCount(projectRoot, category) {
-  try {
-    const dbPath = getLocalDocsDbPath(projectRoot);
-    if (!existsSync5(dbPath)) return 0;
-    const db = getDocsDb(projectRoot);
-    if (category) {
-      const row2 = db.prepare("SELECT COUNT(*) as cnt FROM doc_chunks WHERE category = ?").get(category);
-      return row2?.cnt ?? 0;
-    }
-    const row = db.prepare("SELECT COUNT(*) as cnt FROM doc_chunks").get();
-    return row?.cnt ?? 0;
-  } catch {
-    return 0;
-  }
-}
-
 // src/tools/search.ts
 function resultCount(total, more) {
   return more ? `${total}+` : `${total}`;
@@ -40164,14 +40237,39 @@ function extractSmartSnippet(content, query, maxLen = 250) {
   return snippet.replace(/\n/g, " ");
 }
 async function handleSouvenirSearch(params, ctx) {
+  const source = params.source || "transcripts";
+  if (source === "transcripts") return await searchConversations(params, source, ctx);
+  if (source === "all") return await searchEverything(params, ctx);
+  return await performDocsSearch(params, getConfig(), source, params.mode || "hybrid");
+}
+async function searchEverything(params, ctx) {
+  const config2 = getConfig();
+  const failures = [];
+  const attempt = async (search) => {
+    try {
+      return await search();
+    } catch (err) {
+      const message = errorMessage(err);
+      logger.warn("One half of a search of everything failed:", err);
+      failures.push(message);
+      return [`Error: ${message}`, busyAdvice(message)].filter(Boolean).join("\n");
+    }
+  };
+  const conversations = await attempt(() => searchConversations(params, "all", ctx));
+  const files = await attempt(() => performDocsSearch(params, config2, "all", params.mode || "hybrid"));
+  if (failures.length === 2) throw new Error([...new Set(failures)].join("; "));
+  const whose = params.project === "all" ? "all projects" : params.project ?? "current project";
+  const ignored = params.session_id || params.date_from || params.date_to || params.role && params.role !== "both";
+  const filters = ignored ? "; the session, role and date filters do not apply to files" : "";
+  return `=== Conversations (${whose}) ===
+${conversations}
+
+=== Indexed files (current project only: ${config2.cwd}${filters}) ===
+${files}`;
+}
+async function searchConversations(params, source, ctx) {
   const config2 = getConfig();
   const mode = params.mode || "hybrid";
-  const source = params.source || "transcripts";
-  const searchDocs = source === "docs" || source === "code" || source === "config" || source === "project" || source === "all";
-  const searchTranscripts = source === "transcripts" || source === "all";
-  if (searchDocs && !searchTranscripts) {
-    return await performDocsSearch(params, config2, source, mode);
-  }
   let projectDirs;
   if (params.project === "all") {
     projectDirs = listProjectDirs();
@@ -40490,7 +40588,7 @@ async function performDocsSearch(params, config2, source, mode) {
   const formatted = sliced.map((r, i) => formatDocResult(r, offset + i));
   const next = vecResults[endIndex];
   let footer = pageFooter(endIndex, maxResults, total, more, next && 1 - next.distance);
-  const xrefHint = await getTranscriptsXrefHint(params.query, config2);
+  const xrefHint = source === "all" ? null : await getTranscriptsXrefHint(params.query, config2);
   if (xrefHint) {
     footer += `
 ${xrefHint}`;
@@ -42688,28 +42786,6 @@ function scheduleBackgroundIndex() {
   })();
 }
 
-// src/tools/compact-notice.ts
-var CONVERSATION_TOOLS = /* @__PURE__ */ new Set(["souvenir_search", "souvenir_read", "souvenir_sessions", "souvenir_projects"]);
-var CONVERTING = "souvenir is converting its database to a smaller format in the background (once, after an update)";
-var told = false;
-function converting() {
-  try {
-    return isConverting(getDb());
-  } catch {
-    return false;
-  }
-}
-function conversionNote(tool) {
-  if (told || !CONVERSATION_TOOLS.has(tool) || !converting()) return null;
-  told = true;
-  return `Note: ${CONVERTING}. Nothing is missing from results because of it; calls may only be slower meanwhile. Nothing to do.`;
-}
-function busyAdvice(message) {
-  if (!/database is locked|SQLITE_BUSY/i.test(message)) return null;
-  const why = converting() ? CONVERTING : "another Claude Code session is writing to it";
-  return `The database is busy: ${why}. Nothing is lost: call this tool again in a few seconds. Do not delete, move or repair the database files.`;
-}
-
 // src/resources.ts
 var LISTED_SESSIONS = 50;
 function sessionUri(sessionId) {
@@ -42854,16 +42930,7 @@ ${matches}`
 }
 
 // src/index.ts
-var INSTRUCTIONS = `souvenir searches this user's past Claude Code conversations and the project's indexed files. It archives every session in full, so sessions stay searchable and readable after Claude Code deletes its own transcripts (after 30 days by default).
-
-- When the user refers to earlier work ("like we did for X", "as decided last time", "the previous version"), search with souvenir_search before asking them or looking elsewhere, then souvenir_read around_uuid for the full context.
-- After a context compaction, when the summary lacks a detail (a decision, an error message, a value), find it in the current session (souvenir_search with session_id "current") instead of asking the user to repeat it.
-- For an overview of a directory, use souvenir_tree rather than chains of ls/find/Glob: one call, noise hidden, with line counts (show_lines), recent changes (show_modified) and an extension filter (pattern).
-- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (set up per project, on request: "list" shows them; nothing added means no snapshots); while Claude Code works, they are snapshotted at most every ~30 s, kept 3 days. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike a git checkout, which discards uncommitted work for good.
-- For work done in another project, search with project "all" (souvenir_projects lists them).
-- To learn why some code or a commit changed, search the commit hash or the file name in the conversations: the session that made the change holds the reason.
-- Past sessions are also resources (souvenir://session/<session_id>) that the user can cite with @; the @ list holds the 50 most recent of the project, souvenir_sessions lists them all, page by page.`;
-var server = new McpServer({ name: "souvenir", version: "0.8.0" }, { instructions: INSTRUCTIONS });
+var server = new McpServer({ name: "souvenir", version: "0.8.0" }, { instructions: buildInstructions() });
 var READ_ONLY = { readOnlyHint: true };
 var LARGE_RESULT_META = { "anthropic/maxResultSizeChars": 1e5 };
 function toolHandler(name, handler) {
@@ -42897,7 +42964,9 @@ Sources:
 - "transcripts" (default): past conversations.
 - "code": semantic search through indexed code \u2014 finds patterns by meaning, not just by string. Use Grep for exact literal matches, use this for conceptual queries ("find error handling", "where is auth checked", "deprecated patterns", "fallback logic").
 - "docs": indexed documentation. "config": indexed config files.
-- "project": all indexed project files (docs+code+config). "all": transcripts + project files.
+- "project": all indexed project files (docs+code+config).
+- "all": conversations, then project files, in two separate lists (their scores do not compare).
+Indexed files are always those of the current project, whatever "project", session, role and date filters say: these only apply to conversations.
 
 Results include session_id + entry_uuid (transcripts) or file_path + line range (docs). Cross-reference hints show matches in the other source when available.
 
@@ -42906,15 +42975,15 @@ Workflow: souvenir_search \u2192 souvenir_read around_uuid for full context.`,
     inputSchema: external_exports.object({
       query: external_exports.string().describe("What you are looking for. Works with natural language, exact terms, function names, error messages \u2014 hybrid mode handles all of these."),
       mode: external_exports.enum(["text", "semantic", "hybrid"]).optional().describe('Default: "hybrid" (text + semantic combined). Use "text" only for regex patterns. Use "semantic" for pure meaning-based search.'),
-      source: external_exports.enum(["transcripts", "docs", "code", "config", "project", "all"]).optional().describe('Default: "transcripts". Use "all" to search conversations AND project files together. Use "project" for indexed files only.'),
-      project: external_exports.string().optional().describe('Project directory name (e.g. "D--projet-claude-plugins") or path. Default: current project. Use "all" for all projects.'),
+      source: external_exports.enum(["transcripts", "docs", "code", "config", "project", "all"]).optional().describe('Default: "transcripts". Use "all" to search conversations AND the indexed files of the current project. Use "project" for indexed files only.'),
+      project: external_exports.string().optional().describe('Whose conversations to search: project directory name (e.g. "D--projet-claude-plugins") or path. Default: current project. Use "all" for all projects.'),
       session_id: external_exports.string().optional().describe('Limit search to a specific session UUID. Use "current" to auto-resolve the most recent session.'),
       role: external_exports.enum(["user", "assistant", "both"]).optional().describe('Filter by message role. Default: "both".'),
       date_from: external_exports.string().optional().describe("ISO date string. Only search entries after this date."),
       date_to: external_exports.string().optional().describe("ISO date string. Only search entries before this date."),
       include_subagents: external_exports.boolean().optional().describe("Also search subagent/sidechain transcripts. Default: false."),
-      max_results: external_exports.number().int().min(1).max(50).optional().describe("Maximum results to return. Default: 10."),
-      offset: external_exports.number().int().min(0).optional().describe("Skip first N results for pagination. Default: 0."),
+      max_results: external_exports.number().int().min(1).max(50).optional().describe('Maximum results to return (for each list with source="all"). Default: 10.'),
+      offset: external_exports.number().int().min(0).optional().describe('Skip first N results (of each list with source="all") for pagination. Default: 0.'),
       case_sensitive: external_exports.boolean().optional().describe("For text mode: case-sensitive matching. Default: false."),
       regex: external_exports.boolean().optional().describe("For text mode: treat query as regex pattern. Default: false.")
     })

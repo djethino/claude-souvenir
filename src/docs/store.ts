@@ -2,7 +2,7 @@ import type { SQLInputValue, StatementSync } from 'node:sqlite';
 import { existsSync, statSync as fsStatSync } from 'fs';
 import { join } from 'path';
 import { logger } from '../utils/logger.js';
-import { type Db, openDatabase, inTransaction, getRow, allRows } from '../db/sqlite.js';
+import { type Db, openDatabase, openReadOnly, inTransaction, getRow, allRows } from '../db/sqlite.js';
 import {
   IndexMismatchError, assertSameIdentity, getStoredIdentity, migrateLegacyIdentity,
   setStoredIdentity, tableExists, vectorTableDimensions,
@@ -524,6 +524,20 @@ export function docsFullVacuum(projectRoot: string): void {
 // ---------------------------------------------------------------------------
 // Status
 // ---------------------------------------------------------------------------
+
+/**
+ * How many files of each category a project has in its index; empty when it has none. Read without
+ * opening the database for writing: nothing is created or converted, the server's start does not wait.
+ */
+export function indexedFileCounts(projectRoot: string): Array<{ category: DocCategory; files: number }> {
+  if (!docsDbExists(projectRoot)) return [];
+  const db = openReadOnly(getLocalDocsDbPath(projectRoot));
+  try {
+    return allRows(db, 'SELECT category, COUNT(DISTINCT file_path) AS files FROM doc_chunks GROUP BY category ORDER BY files DESC');
+  } finally {
+    db.close();
+  }
+}
 
 export function getDocsIndexStatus(projectRoot: string): {
   totalChunks: number;

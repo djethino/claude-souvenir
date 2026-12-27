@@ -148,16 +148,18 @@ Search through transcripts and/or project files.
 |-----------|-------------|
 | `query` | Natural language search query, exact term, function name, error message... |
 | `mode` | `hybrid` (default), `semantic`, or `text` |
-| `source` | `transcripts` (default), `docs`, `code`, `config`, `project`, `all` |
-| `project` | Project filter. Default: current. Use `"all"` for all projects |
+| `source` | Where to search: `transcripts` (default, past conversations), `docs`, `code`, `config`, `project` (all indexed files), `all` (conversations, then indexed files) |
+| `project` | Whose conversations to search. Default: current. Use `"all"` for all projects. Indexed files are always those of the current project |
 | `session_id` | Limit to a session. Use `"current"` for the active session |
 | `role` | `user` (passages containing a user message), `assistant` (containing a reply), or `both` |
 | `date_from` / `date_to` | ISO date range filter |
 | `include_subagents` | Include subagent/sidechain transcripts |
-| `max_results` | 1-50, default 10 |
-| `offset` | Pagination offset |
+| `max_results` | 1-50, default 10 (for each list with `source="all"`) |
+| `offset` | Pagination offset (in each list with `source="all"`) |
 | `case_sensitive` | For text mode |
 | `regex` | For text mode: treat query as regex |
+
+`source="all"` answers with two separate lists, as their scores do not compare: conversations, then files. The session, role and date filters apply to conversations only. When one of the two cannot be searched (no indexed files, text mode, an error), its list says why and the other is still shown. In a project with indexed files, Claude is told at the start of the session that they exist and how to search them.
 
 Before a semantic or hybrid search, the project's new messages are indexed (with progress shown), so the search covers the whole conversation. While a project is indexed for the first time, which can take a while with a long history, it is indexed in the background instead: a search says how far it is and to search again later for complete results (`souvenir_index status` shows the progress too). Text mode always searches the whole archive.
 

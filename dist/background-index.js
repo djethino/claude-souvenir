@@ -721,15 +721,27 @@ function sqliteVecPath() {
   }
   return path;
 }
-function openDatabase(dbPath, label) {
+function sqlite() {
   assertNodeVersion();
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+  return createRequire(import.meta.url)("node:sqlite");
+}
+function openDatabase(dbPath, label) {
+  const { DatabaseSync } = sqlite();
   const dir = dirname(dbPath);
   if (!existsSync2(dir)) {
     mkdirSync(dir, { recursive: true });
   }
   logger.info(`Opening ${label} database at ${dbPath}`);
   const db = new DatabaseSync(dbPath, { allowExtension: true });
+  try {
+    configure(db, label);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+  return db;
+}
+function configure(db, label) {
   db.loadExtension(sqliteVecPath());
   db.exec("PRAGMA busy_timeout = 5000");
   db.exec("PRAGMA journal_mode = WAL");
@@ -740,7 +752,6 @@ function openDatabase(dbPath, label) {
     db.exec("VACUUM");
     logger.info(`${label} database: enabled incremental auto_vacuum (one-time migration)`);
   }
-  return db;
 }
 function inTransaction(db, fn, mode = "write") {
   db.exec(mode === "write" ? "BEGIN IMMEDIATE" : "BEGIN");

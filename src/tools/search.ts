@@ -7,6 +7,7 @@ import { searchSemantic, getProjectChunkCount, getIndexProgress, isProjectIndexe
 import type { TextChunkRow, VecSearchResult } from '../db/store.js';
 import { withChunkText } from '../embedding/chunk-text.js';
 import { getOrCreateProvider, errorMessage } from './helpers.js';
+import { busyAdvice } from './compact-notice.js';
 import { buildIndex } from '../db/indexer.js';
 import { logger } from '../utils/logger.js';
 import { applySessionDensityBoost } from '../search/density-boost.js';
@@ -174,7 +175,7 @@ function extractSmartSnippet(content: string, query: string, maxLen: number = 25
 
 export type SearchSource = 'transcripts' | 'docs' | 'code' | 'config' | 'project' | 'all';
 
-export async function handleSouvenirSearch(params: {
+interface SearchParams {
   query: string;
   mode?: 'text' | 'semantic' | 'hybrid';
   source?: SearchSource;
@@ -188,20 +189,45 @@ export async function handleSouvenirSearch(params: {
   offset?: number;
   case_sensitive?: boolean;
   regex?: boolean;
-}, ctx?: ToolContext): Promise<string> {
+}
+
+export async function handleSouvenirSearch(params: SearchParams, ctx?: ToolContext): Promise<string> {
+  const source = params.source || 'transcripts';
+  if (source === 'transcripts') return await searchConversations(params, source, ctx);
+  if (source === 'all') return await searchEverything(params, ctx);
+  return await performDocsSearch(params, getConfig(), source, params.mode || 'hybrid');
+}
+
+/**
+ * source="all": the conversations, then the files, each with its own list and pages (their scores
+ * do not compare). One that fails says so and leaves the other's results; both failing is an error.
+ */
+async function searchEverything(params: SearchParams, ctx?: ToolContext): Promise<string> {
+  const config = getConfig();
+  const failures: string[] = [];
+  const attempt = async (search: () => Promise<string>): Promise<string> => {
+    try {
+      return await search();
+    } catch (err) {
+      const message = errorMessage(err);
+      logger.warn('One half of a search of everything failed:', err);
+      failures.push(message);
+      return [`Error: ${message}`, busyAdvice(message)].filter(Boolean).join('\n');
+    }
+  };
+  const conversations = await attempt(() => searchConversations(params, 'all', ctx));
+  const files = await attempt(() => performDocsSearch(params, config, 'all', params.mode || 'hybrid'));
+  if (failures.length === 2) throw new Error([...new Set(failures)].join('; '));
+
+  const whose = params.project === 'all' ? 'all projects' : params.project ?? 'current project';
+  const ignored = params.session_id || params.date_from || params.date_to || (params.role && params.role !== 'both');
+  const filters = ignored ? '; the session, role and date filters do not apply to files' : '';
+  return `=== Conversations (${whose}) ===\n${conversations}\n\n=== Indexed files (current project only: ${config.cwd}${filters}) ===\n${files}`;
+}
+
+async function searchConversations(params: SearchParams, source: 'transcripts' | 'all', ctx?: ToolContext): Promise<string> {
   const config = getConfig();
   const mode = params.mode || 'hybrid';
-  const source = params.source || 'transcripts';
-
-  // Sources that search in docs DB
-  const searchDocs = source === 'docs' || source === 'code' || source === 'config' || source === 'project' || source === 'all';
-  // Sources that search in transcripts DB
-  const searchTranscripts = source === 'transcripts' || source === 'all';
-
-  // For docs-only sources, delegate to docs search
-  if (searchDocs && !searchTranscripts) {
-    return await performDocsSearch(params, config, source, mode);
-  }
 
   // Resolve project dirs
   let projectDirs: string[];
@@ -585,7 +611,7 @@ async function getSemanticHint(query: string, projectDirs: string[]): Promise<st
 }
 
 // ---------------------------------------------------------------------------
-// Docs search (source = docs/code/config/project)
+// Docs search (source = docs/code/config/project, files half of all)
 // ---------------------------------------------------------------------------
 
 function formatRelativeTime(dateStr: string): string {
@@ -650,7 +676,7 @@ async function performDocsSearch(
   if (source === 'docs') categoryFilter = 'doc';
   else if (source === 'code') categoryFilter = 'code';
   else if (source === 'config') categoryFilter = 'config';
-  // 'project' = all categories in docs DB, no filter
+  // 'project' and 'all' = all categories in docs DB, no filter
 
   if (mode === 'text') {
     return 'Text search in docs is not yet supported. Use mode="semantic" or mode="hybrid" for docs search.';
@@ -691,8 +717,8 @@ async function performDocsSearch(
   const next = vecResults[endIndex];
   let footer = pageFooter(endIndex, maxResults, total, more, next && 1 - next.distance);
 
-  // Cross-reference: check transcripts for related content
-  const xrefHint = await getTranscriptsXrefHint(params.query, config);
+  // Cross-reference: check transcripts for related content, unless they are searched too
+  const xrefHint = source === 'all' ? null : await getTranscriptsXrefHint(params.query, config);
   if (xrefHint) {
     footer += `\n${xrefHint}`;
   }
