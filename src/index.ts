@@ -82,7 +82,7 @@ Sources:
 - "all": conversations, then project files, in two separate lists (their scores do not compare).
 Indexed files are always those of the current project, whatever "project", session, role and date filters say: these only apply to conversations.
 
-Results include session_id + entry_uuid (transcripts) or file_path + line range (docs). Cross-reference hints show matches in the other source when available.
+Results include session_id + entry_uuid (transcripts) or file_path + line range (docs). A file marked [DELETED] is no longer on disk: do not Read it. Cross-reference hints show matches in the other source when available.
 
 Workflow: souvenir_search → souvenir_read around_uuid for full context.`,
     annotations: READ_ONLY,
@@ -213,7 +213,7 @@ server.registerTool(
   {
     description: `This tool powers souvenir_search source="code"/"docs"/"config"/"project". Without it, semantic code search has nothing to search through. Add project files here so you can then ask conceptual questions via souvenir_search ("where is auth checked?", "find deprecated patterns", "how does error handling work?") that Grep cannot answer.
 
-The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s, kept 3 days (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
+The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s, kept 3 days of work in the project (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
 
 Setup (once per project): "add" path="src" → "add" path="docs" → "build". After that, background indexing keeps everything up to date.
 

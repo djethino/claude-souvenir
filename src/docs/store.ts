@@ -526,14 +526,14 @@ export function docsFullVacuum(projectRoot: string): void {
 // ---------------------------------------------------------------------------
 
 /**
- * How many files of each category a project has in its index; empty when it has none. Read without
- * opening the database for writing: nothing is created or converted, the server's start does not wait.
+ * The files a project has in its index; empty when it has none. Read without opening the database
+ * for writing: nothing is created or converted, the server's start does not wait.
  */
-export function indexedFileCounts(projectRoot: string): Array<{ category: DocCategory; files: number }> {
+export function readIndexedFiles(projectRoot: string): Array<{ file_path: string; category: DocCategory }> {
   if (!docsDbExists(projectRoot)) return [];
   const db = openReadOnly(getLocalDocsDbPath(projectRoot));
   try {
-    return allRows(db, 'SELECT category, COUNT(DISTINCT file_path) AS files FROM doc_chunks GROUP BY category ORDER BY files DESC');
+    return allRows(db, 'SELECT DISTINCT file_path, category FROM doc_chunks');
   } finally {
     db.close();
   }
@@ -541,7 +541,6 @@ export function indexedFileCounts(projectRoot: string): Array<{ category: DocCat
 
 export function getDocsIndexStatus(projectRoot: string): {
   totalChunks: number;
-  totalFiles: number;
   totalSections: number;
   categories: Array<{ category: DocCategory; chunkCount: number }>;
   sources: DocSourceRow[];
@@ -550,8 +549,6 @@ export function getDocsIndexStatus(projectRoot: string): {
   const db = getDocsDb(projectRoot);
 
   const chunkCount = (db.prepare('SELECT COUNT(*) as cnt FROM doc_chunks')
-    .get() as { cnt: number }).cnt;
-  const fileCount = (db.prepare('SELECT COUNT(*) as cnt FROM doc_index_state')
     .get() as { cnt: number }).cnt;
   const sectionCount = (db.prepare('SELECT COUNT(*) as cnt FROM doc_sections')
     .get() as { cnt: number }).cnt;
@@ -572,7 +569,6 @@ export function getDocsIndexStatus(projectRoot: string): {
 
   return {
     totalChunks: chunkCount,
-    totalFiles: fileCount,
     totalSections: sectionCount,
     categories: categories.map((c) => ({ category: c.category, chunkCount: c.chunk_count })),
     sources,
@@ -645,10 +641,10 @@ export function getSnapshotContent(
   return getRow<DocSnapshotRow>(db, 'SELECT * FROM doc_snapshots WHERE snapshot_id = ?', snapshotId);
 }
 
-export function cleanupOldSnapshots(projectRoot: string, maxAgeDays: number): number {
+/** Delete the snapshots taken before a time (ISO, UTC). Returns how many. */
+export function deleteSnapshotsBefore(projectRoot: string, time: string): number {
   const db = getDocsDb(projectRoot);
-  const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1000).toISOString();
-  const result = db.prepare('DELETE FROM doc_snapshots WHERE created_at < ?').run(cutoff);
+  const result = db.prepare('DELETE FROM doc_snapshots WHERE created_at < ?').run(time);
 
   const deleted = Number(result.changes);
   if (deleted > 0) {
@@ -656,6 +652,11 @@ export function cleanupOldSnapshots(projectRoot: string, maxAgeDays: number): nu
   }
 
   return deleted;
+}
+
+/** The indexed passages of a file, in order. */
+export function getFilePassages(projectRoot: string, filePath: string): DocChunkRow[] {
+  return allRows<DocChunkRow>(getDocsDb(projectRoot), 'SELECT * FROM doc_chunks WHERE file_path = ? ORDER BY start_line, part', filePath);
 }
 
 export function getSnapshotStats(projectRoot: string): {

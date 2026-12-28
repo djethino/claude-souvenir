@@ -21,7 +21,7 @@ After context compaction, it gets worse: the summary captures *what* was done bu
 - **Keep every conversation** — every line of every session (and the large tool outputs and images Claude Code saves beside them) is archived in souvenir's database; Claude Code deletes its own transcripts after 30 days (`cleanupPeriodDays`), souvenir keeps them
 - **Search past conversations** — what was discussed, decided or built, in this project or across all of them
 - **Search project files** — index docs, code and config of the current project for search by meaning
-- **File versioning** — automatic snapshots of the files you add to the project index, with history, diff and restore (3-day retention)
+- **File versioning** — automatic snapshots of the files you add to the project index, with history, diff and restore (kept 3 days of work)
 - **Read transcripts** — browse a past session or jump to the exact moment a search found
 - **Cite a past session with `@`** — the recent sessions of the project appear in Claude Code's `@` menu; citing one gives Claude its summary, the files it touched and its last exchanges
 - **Recap a session, explain a file** — the `recap` and `why` commands (MCP prompts)
@@ -257,7 +257,9 @@ Manage project file indexing (docs, code, config) and file versioning.
 
 **Sections**: `action="sections"` with a markdown file path gives the heading hierarchy with line numbers.
 
-**File versioning**: only the files added with `action="add"` are versioned. Nothing is added by default: it is set up per project, when you ask for it (`action="list"` shows what is tracked). Tracked files are snapshotted when background indexing detects a change, which runs while Claude Code works, at most every 30 s. Snapshots are kept 3 days.
+**File versioning**: only the files added with `action="add"` are versioned. Nothing is added by default: it is set up per project, when you ask for it (`action="list"` shows what is tracked). Tracked files are snapshotted when background indexing detects a change, which runs while Claude Code works, at most every 30 s. Snapshots are kept 3 days of work: only days you work in the project with Claude Code count, not weekends or holidays.
+
+**Deleted files**: a file deleted from disk stays in the index for 10 days of work in the project, as its passages can be all that is left of it. Searches mark it `[DELETED]`, rank it below files on disk of close relevance, and say whether a version can be restored; without any, `history` gives its indexed passages. A file that comes back is a normal one again. When its drive or its added folder is not available, it is marked `[NOT FOUND]` and kept.
 
 | Action | Description |
 |--------|-------------|
@@ -355,7 +357,7 @@ src/
 │   ├── compact.ts         # Conversion of a database made before 0.8, in place
 │   ├── vectors.ts         # Vector and date encoding of the index
 │   └── indexer.ts         # Transcript indexer
-├── docs/                  # Project file index: schema, store, chunker, indexer, diff
+├── docs/                  # Project file index: schema, store, search, deleted files, chunker, indexer, diff
 ├── embedding/
 │   ├── provider.ts        # Provider interface + shared base (prefixes, size detection)
 │   ├── models.ts          # Known models and their input prefixes

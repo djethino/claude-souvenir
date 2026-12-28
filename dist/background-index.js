@@ -2509,8 +2509,8 @@ async function embedPendingChunks(provider, projectDir, onProgress, signal) {
 }
 
 // src/docs/indexer.ts
-import { statSync as statSync3, readdirSync as readdirSync2, readFileSync as readFileSync4 } from "fs";
-import { join as join5, relative as relative3, resolve } from "path";
+import { statSync as statSync4, readdirSync as readdirSync3, readFileSync as readFileSync4 } from "fs";
+import { join as join5, relative as relative3, resolve as resolve2 } from "path";
 import { createHash as createHash2 } from "crypto";
 
 // src/docs/chunker.ts
@@ -2790,6 +2790,18 @@ var DOCS_CREATE_TABLES = `
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  -- Files of the index no longer on disk (see missing.ts)
+  CREATE TABLE IF NOT EXISTS doc_deleted_files (
+    file_path TEXT PRIMARY KEY,
+    noticed_at TEXT NOT NULL
+  );
+
+  -- Days the user worked in the project: the local date, and when its first hook ran (UTC)
+  CREATE TABLE IF NOT EXISTS work_days (
+    day TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_doc_chunks_file ON doc_chunks(file_path);
   CREATE INDEX IF NOT EXISTS idx_doc_chunks_category ON doc_chunks(category);
   CREATE INDEX IF NOT EXISTS idx_doc_sections_file ON doc_sections(file_path);
@@ -3024,15 +3036,99 @@ function insertSnapshot(projectRoot, filePath, content, contentHash, fileSize) {
   ).run(filePath, content, contentHash, fileSize, (/* @__PURE__ */ new Date()).toISOString());
   return true;
 }
-function cleanupOldSnapshots(projectRoot, maxAgeDays) {
+function deleteSnapshotsBefore(projectRoot, time) {
   const db = getDocsDb(projectRoot);
-  const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1e3).toISOString();
-  const result = db.prepare("DELETE FROM doc_snapshots WHERE created_at < ?").run(cutoff);
+  const result = db.prepare("DELETE FROM doc_snapshots WHERE created_at < ?").run(time);
   const deleted = Number(result.changes);
   if (deleted > 0) {
     docsIncrementalVacuum(projectRoot);
   }
   return deleted;
+}
+
+// src/docs/missing.ts
+import { lstatSync, readdirSync as readdirSync2, statSync as statSync3 } from "fs";
+import { dirname as dirname2, resolve } from "path";
+var DELETED_FILE_WORK_DAYS = 10;
+var SNAPSHOT_WORK_DAYS = 3;
+function recordWorkDay(projectRoot, now = /* @__PURE__ */ new Date()) {
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  const db = getDocsDb(projectRoot);
+  if (db.prepare("SELECT 1 FROM work_days WHERE day = ?").get(day)) return;
+  db.prepare("INSERT OR IGNORE INTO work_days (day, started_at) VALUES (?, ?)").run(day, now.toISOString());
+}
+function workDaysAgo(projectRoot, days) {
+  const row = getDocsDb(projectRoot).prepare("SELECT started_at FROM work_days ORDER BY day DESC LIMIT 1 OFFSET ?").get(days);
+  return row?.started_at ?? null;
+}
+function fileStateLookup(projectRoot, sources = getDocSources(projectRoot)) {
+  const goneFolders = sources.filter((s) => s.type === "directory" && s.path !== "" && !hasContent(resolve(projectRoot, s.path))).map((s) => `${s.path}/`);
+  return (path) => {
+    const state = stateOnDisk(resolve(projectRoot, path));
+    return state === "deleted" && goneFolders.some((folder) => path.startsWith(folder)) ? "unreachable" : state;
+  };
+}
+function hasContent(folder) {
+  try {
+    return readdirSync2(folder).length > 0;
+  } catch {
+    return false;
+  }
+}
+function stateOnDisk(path) {
+  if (exists(path)) return "present";
+  for (let p = path; ; p = dirname2(p)) {
+    let isLink;
+    try {
+      isLink = lstatSync(p).isSymbolicLink();
+    } catch (err) {
+      if (!isNotFound(err) || dirname2(p) === p) return "unreachable";
+      continue;
+    }
+    return p === path || isLink && !exists(p) ? "unreachable" : "deleted";
+  }
+}
+function exists(path) {
+  try {
+    statSync3(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function isNotFound(err) {
+  return ["ENOENT", "ENOTDIR"].includes(err.code ?? "");
+}
+function indexedFilesByState(projectRoot) {
+  const files = { present: [], deleted: [], unreachable: [] };
+  const stateOf = fileStateLookup(projectRoot);
+  const paths = allRows(getDocsDb(projectRoot), "SELECT file_path FROM doc_chunks UNION SELECT file_path FROM doc_index_state");
+  for (const { file_path } of paths) files[stateOf(file_path)].push(file_path);
+  return files;
+}
+function removeLongDeletedFiles(projectRoot) {
+  const db = getDocsDb(projectRoot);
+  const deleted = new Set(indexedFilesByState(projectRoot).deleted);
+  const known = new Map(allRows(db, "SELECT * FROM doc_deleted_files").map((r) => [r.file_path, r.noticed_at]));
+  const appeared = [...deleted].filter((path) => !known.has(path));
+  const back = [...known.keys()].filter((path) => !deleted.has(path));
+  if (appeared.length + back.length > 0) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    inTransaction(db, () => {
+      const add = db.prepare("INSERT OR IGNORE INTO doc_deleted_files (file_path, noticed_at) VALUES (?, ?)");
+      const forget = db.prepare("DELETE FROM doc_deleted_files WHERE file_path = ?");
+      for (const path of appeared) add.run(path, now);
+      for (const path of back) forget.run(path);
+    });
+  }
+  const limit = workDaysAgo(projectRoot, DELETED_FILE_WORK_DAYS);
+  const expired = limit === null ? [] : [...deleted].filter((path) => (known.get(path) ?? limit) < limit);
+  for (const path of expired) {
+    clearDocFile(projectRoot, path);
+    db.prepare("DELETE FROM doc_deleted_files WHERE file_path = ?").run(path);
+  }
+  if (expired.length > 0) docsIncrementalVacuum(projectRoot);
+  return { deleted: deleted.size - expired.length, removed: expired.length };
 }
 
 // src/docs/indexer.ts
@@ -3072,7 +3168,7 @@ function listFilesRecursive(dirPath, pattern, recursive) {
   const results = [];
   let entries;
   try {
-    entries = readdirSync2(dirPath, { withFileTypes: true });
+    entries = readdirSync3(dirPath, { withFileTypes: true });
   } catch {
     return results;
   }
@@ -3111,7 +3207,7 @@ function resolveSourceFiles(projectRoot) {
   const sources = getDocSources(projectRoot);
   const fileSet = /* @__PURE__ */ new Map();
   for (const source of sources) {
-    const absoluteSource = resolve(projectRoot, source.path);
+    const absoluteSource = resolve2(projectRoot, source.path);
     if (source.type === "file") {
       if (!isSupportedExtension(absoluteSource)) continue;
       const cat = source.category || detectCategory(absoluteSource);
@@ -3161,7 +3257,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       detail: relativePath
     });
     try {
-      const stat = statSync3(absolutePath);
+      const stat = statSync4(absolutePath);
       if (stat.size > MAX_FILE_SIZE) {
         skipped++;
         continue;
@@ -3213,8 +3309,15 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       }
     }
   }
+  let deletedFiles = 0;
+  let removedFiles = 0;
+  if (!signal?.aborted) {
+    ({ deleted: deletedFiles, removed: removedFiles } = removeLongDeletedFiles(projectRoot));
+    if (removedFiles > 0) logger.info(`Removed ${removedFiles} long deleted file(s) from the index`);
+  }
   try {
-    const cleaned = cleanupOldSnapshots(projectRoot, 3);
+    const limit = workDaysAgo(projectRoot, SNAPSHOT_WORK_DAYS);
+    const cleaned = limit === null ? 0 : deleteSnapshotsBefore(projectRoot, limit);
     if (cleaned > 0) {
       logger.info(`Cleaned up ${cleaned} old snapshot(s)`);
     }
@@ -3224,7 +3327,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   logger.info(
     `Docs indexing complete: ${totalChunks} chunks, ${totalEmbedded} embedded, ${filesProcessed} files, ${skipped} skipped`
   );
-  return { totalChunks, totalEmbedded, filesProcessed, skipped, errors };
+  return { totalChunks, totalEmbedded, filesProcessed, skipped, deletedFiles, removedFiles, errors };
 }
 
 // src/background-index.ts
@@ -3298,6 +3401,7 @@ async function index() {
   const config = getConfig();
   const projectRoot = config.cwd;
   const hasDocs = docsDbExists(projectRoot) && getDocSources(projectRoot).length > 0;
+  if (hasDocs) recordWorkDay(projectRoot);
   const hasOutdated = getTranscriptsWithOldChunks(CHUNK_TEXT_FORMAT).length > 0;
   if (!config.currentProject && !hasDocs && !hasOutdated) return;
   const provider = createEmbeddingProvider(config);

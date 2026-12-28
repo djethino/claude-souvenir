@@ -15,8 +15,9 @@ import {
   clearDocFile,
   prepareDocsVectorIndex,
   insertSnapshot,
-  cleanupOldSnapshots,
+  deleteSnapshotsBefore,
 } from './store.js';
+import { SNAPSHOT_WORK_DAYS, removeLongDeletedFiles, workDaysAgo } from './missing.js';
 
 const EMBED_BATCH_SIZE = 32;
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB — only skip truly abusive files (dumps, generated data)
@@ -176,6 +177,10 @@ async function runBuildDocsIndex(
   totalEmbedded: number;
   filesProcessed: number;
   skipped: number;
+  /** Indexed files no longer on disk, still searchable */
+  deletedFiles: number;
+  /** Files deleted long ago, removed from the index by this run */
+  removedFiles: number;
   errors: string[];
 }> {
   const { rebuild = false, onProgress, signal } = options;
@@ -292,9 +297,16 @@ async function runBuildDocsIndex(
     }
   }
 
-  // Cleanup old snapshots (3-day TTL)
+  let deletedFiles = 0;
+  let removedFiles = 0;
+  if (!signal?.aborted) {
+    ({ deleted: deletedFiles, removed: removedFiles } = removeLongDeletedFiles(projectRoot));
+    if (removedFiles > 0) logger.info(`Removed ${removedFiles} long deleted file(s) from the index`);
+  }
+
   try {
-    const cleaned = cleanupOldSnapshots(projectRoot, 3);
+    const limit = workDaysAgo(projectRoot, SNAPSHOT_WORK_DAYS);
+    const cleaned = limit === null ? 0 : deleteSnapshotsBefore(projectRoot, limit);
     if (cleaned > 0) {
       logger.info(`Cleaned up ${cleaned} old snapshot(s)`);
     }
@@ -307,5 +319,5 @@ async function runBuildDocsIndex(
     `${filesProcessed} files, ${skipped} skipped`,
   );
 
-  return { totalChunks, totalEmbedded, filesProcessed, skipped, errors };
+  return { totalChunks, totalEmbedded, filesProcessed, skipped, deletedFiles, removedFiles, errors };
 }

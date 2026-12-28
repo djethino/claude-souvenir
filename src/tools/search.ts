@@ -13,8 +13,11 @@ import { logger } from '../utils/logger.js';
 import { applySessionDensityBoost } from '../search/density-boost.js';
 import { CopyMerger, sessionsOf } from '../search/copies.js';
 import type { SearchResult } from '../transcript/types.js';
-import { searchDocsSemantic, docsDbExists, getDocsChunkCount } from '../docs/store.js';
-import type { DocCategory, DocVecSearchResult } from '../docs/store.js';
+import { docsDbExists, getDocsChunkCount, getSnapshotsForFile } from '../docs/store.js';
+import type { DocCategory } from '../docs/store.js';
+import { searchFiles } from '../docs/search.js';
+import type { FileSearchResult } from '../docs/search.js';
+import { DELETED_FILE_WORK_DAYS } from '../docs/missing.js';
 import type { ToolContext } from './helpers.js';
 import { createProgressNotifier } from './helpers.js';
 
@@ -627,18 +630,32 @@ function formatRelativeTime(dateStr: string): string {
   return `${Math.floor(days / 30)}mo ago`;
 }
 
+const STATE_LABELS = {
+  present: '',
+  deleted: ' [DELETED: no longer on disk]',
+  unreachable: ' [NOT FOUND: its drive or folder is not available]',
+};
+
 function formatDocResult(
-  result: DocVecSearchResult,
+  projectRoot: string,
+  result: FileSearchResult,
   index: number,
 ): string {
-  const score = (1 - result.distance).toFixed(2);
+  const score = result.score.toFixed(2);
   const modified = result.file_modified ? formatRelativeTime(result.file_modified) : '???';
 
   const lines = [
     `--- Result ${index + 1} (score: ${score}) ---`,
-    `File: ${result.file_path} [${result.category}]`,
+    `File: ${result.file_path} [${result.category}]${STATE_LABELS[result.state]}`,
     `  Lines ${result.start_line}-${result.end_line} | Modified: ${modified}`,
   ];
+
+  if (result.state === 'deleted') {
+    const history = `souvenir_docs action="history" path="${result.file_path}"`;
+    lines.push(getSnapshotsForFile(projectRoot, result.file_path, 1).length > 0
+      ? `  Can be restored: ${history} lists its versions`
+      : `  No version left to restore; its indexed passages: ${history}`);
+  }
 
   if (result.section_path) {
     lines.push(`  Section: ${result.section_path}`);
@@ -694,10 +711,7 @@ async function performDocsSearch(
 
   // One more than the page needs: if it comes back, a next page exists
   const topK = offset + maxResults + 1;
-  const vecResults = searchDocsSemantic(projectRoot, provider.identity, queryEmbedding, {
-    topK,
-    category: categoryFilter,
-  });
+  const vecResults = searchFiles(projectRoot, provider.identity, queryEmbedding, { count: topK, category: categoryFilter });
   const more = vecResults.length === topK;
 
   if (vecResults.length === 0) {
@@ -712,10 +726,12 @@ async function performDocsSearch(
 
   const sourceLabel = categoryFilter || 'project';
   const header = `Found ${resultCount(total, more)} result(s) in ${sourceLabel} files for "${params.query}" (showing ${offset + 1}-${endIndex}):\n`;
-  const formatted = sliced.map((r, i) => formatDocResult(r, offset + i));
+  const formatted = sliced.map((r, i) => formatDocResult(projectRoot, r, offset + i));
 
-  const next = vecResults[endIndex];
-  let footer = pageFooter(endIndex, maxResults, total, more, next && 1 - next.distance);
+  let footer = pageFooter(endIndex, maxResults, total, more, vecResults[endIndex]?.score);
+  if (sliced.some((r) => r.state === 'deleted')) {
+    footer += `\nFiles marked [DELETED] are ranked lower, and leave the index after ${DELETED_FILE_WORK_DAYS} days of work in this project.`;
+  }
 
   // Cross-reference: check transcripts for related content, unless they are searched too
   const xrefHint = source === 'all' ? null : await getTranscriptsXrefHint(params.query, config);
@@ -751,11 +767,11 @@ async function getDocsXrefHint(
     }
 
     const queryEmbedding = await provider.embedQuery(query);
-    const probeResults = searchDocsSemantic(projectRoot, provider.identity, queryEmbedding, { topK: 5 });
+    const probeResults = searchFiles(projectRoot, provider.identity, queryEmbedding, { count: 5 });
 
     if (probeResults.length > 0) {
-      const bestScore = (1 - probeResults[0].distance).toFixed(2);
-      const bestFile = probeResults[0].file_path;
+      const bestScore = probeResults[0].score.toFixed(2);
+      const bestFile = `${probeResults[0].file_path}${STATE_LABELS[probeResults[0].state]}`;
       const modified = probeResults[0].file_modified
         ? formatRelativeTime(probeResults[0].file_modified)
         : '';

@@ -5118,7 +5118,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve4) {
+function isRecursive(inst, stack, resolve5) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -5128,7 +5128,7 @@ function isRecursive(inst, stack, resolve4) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve4);
+      const answer = isRecursive(child, stack, resolve5);
       if (answer > result)
         result = answer;
     }
@@ -5139,7 +5139,7 @@ function isRecursive(inst, stack, resolve4) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve4) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve5) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -5203,7 +5203,7 @@ function isRecursive(inst, stack, resolve4) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve4 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve5 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -24948,14 +24948,14 @@ function inputRequiredRoundsExceededMessage(method, maxRounds) {
   return `Multi-round-trip request '${method}' still required input after ${maxRounds} rounds (inputRequired.maxRounds)`;
 }
 function sleep(ms, signal) {
-  return new Promise((resolve4, reject) => {
+  return new Promise((resolve5, reject) => {
     if (signal?.aborted) {
       reject(signal.reason instanceof SdkError ? signal.reason : new SdkError(SdkErrorCode.RequestTimeout, String(signal.reason)));
       return;
     }
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
-      resolve4();
+      resolve5();
     }, ms);
     const onAbort = () => {
       clearTimeout(timer);
@@ -25709,7 +25709,7 @@ var Protocol = class {
     const flowStartedAt = Date.now();
     let onAbort;
     let cleanupMessageId;
-    return new Promise((resolve4, reject) => {
+    return new Promise((resolve5, reject) => {
       const earlyReject = (error62) => {
         reject(error62);
       };
@@ -25784,7 +25784,7 @@ var Protocol = class {
             return;
           }
           validateStandardSchema(resultSchema, response.result).then((parseResult) => {
-            if (parseResult.success) resolve4(parseResult.data);
+            if (parseResult.success) resolve5(parseResult.data);
             else reject(new SdkError(SdkErrorCode.InvalidResult, `Invalid result for ${request.method}: ${parseResult.error}`));
           }, reject);
           return;
@@ -25812,7 +25812,7 @@ var Protocol = class {
             type: "result",
             result: response.result
           });
-          if (options?.allowInputRequired === true) return resolve4(manualInputRequiredValue(decoded));
+          if (options?.allowInputRequired === true) return resolve5(manualInputRequiredValue(decoded));
           const flow = {
             codec: codec2,
             request,
@@ -25825,7 +25825,7 @@ var Protocol = class {
             }, resultSchema, legOptions, acceptExtensionResultTypes)
           };
           const inputRequired$1 = decoded;
-          return resolve4(runInScope(scope, () => this._resolveNonCompleteResult(inputRequired$1, flow)));
+          return resolve5(runInScope(scope, () => this._resolveNonCompleteResult(inputRequired$1, flow)));
         }
         const result = decoded.result;
         validateStandardSchema(resultSchema, result).then((parseResult) => {
@@ -25834,7 +25834,7 @@ var Protocol = class {
               type: "result",
               result: response.result
             });
-            resolve4(parseResult.data);
+            resolve5(parseResult.data);
           } else {
             const error62 = new SdkError(SdkErrorCode.InvalidResult, `Invalid result for ${request.method}: ${parseResult.error}`);
             scope?.end({
@@ -26967,15 +26967,15 @@ var PerRequestHTTPServerTransport = class {
     };
     if (isJSONRPCRequest(message)) {
       this._requestId = message.id;
-      let resolve4;
+      let resolve5;
       let reject;
       const promise2 = new Promise((promiseResolve, promiseReject) => {
-        resolve4 = promiseResolve;
+        resolve5 = promiseResolve;
         reject = promiseReject;
       });
       this._deferredResponse = {
         promise: promise2,
-        resolve: resolve4,
+        resolve: resolve5,
         reject,
         settled: false
       };
@@ -27120,10 +27120,10 @@ var PerRequestHTTPServerTransport = class {
   drained() {
     if (this.backlog() === 0) return Promise.resolve();
     if (this._drained === void 0) {
-      let resolve4;
+      let resolve5;
       this._drained = {
-        promise: new Promise((settle2) => resolve4 = settle2),
-        resolve: resolve4
+        promise: new Promise((settle2) => resolve5 = settle2),
+        resolve: resolve5
       };
     }
     return this._drained.promise;
@@ -29748,7 +29748,7 @@ var require_compile = /* @__PURE__ */ __commonJSMin(((exports) => {
     ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, ref);
     const schOrFunc = root.refs[ref];
     if (schOrFunc) return schOrFunc;
-    let _sch = resolve4.call(this, root, ref);
+    let _sch = resolve5.call(this, root, ref);
     if (_sch === void 0) {
       const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
       const { schemaId } = this.opts;
@@ -29774,7 +29774,7 @@ var require_compile = /* @__PURE__ */ __commonJSMin(((exports) => {
   function sameSchemaEnv(s1, s2) {
     return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
   }
-  function resolve4(root, ref) {
+  function resolve5(root, ref) {
     let sch;
     while (typeof (sch = this.refs[ref]) == "string") ref = sch;
     return sch || this.schemas[ref] || resolveSchema.call(this, root, ref);
@@ -30490,7 +30490,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     else if (typeof uri === "object") uri = parse4(serialize(uri, options), options);
     return uri;
   }
-  function resolve4(baseURI, relativeURI, options) {
+  function resolve5(baseURI, relativeURI, options) {
     const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
     const { parsed: baseParsed, malformedAuthorityOrPort: baseMalformed, malformedPercentEncoding: baseMalformedPercentEncoding, malformedSchemeSpecific: baseMalformedSchemeSpecific, malformedHost: baseMalformedHost, malformedScheme: baseMalformedScheme } = parseWithStatus(baseURI, schemelessOptions);
     const { parsed: relativeParsed, malformedAuthorityOrPort: relativeMalformed, malformedPercentEncoding: relativeMalformedPercentEncoding, malformedSchemeSpecific: relativeMalformedSchemeSpecific, malformedHost: relativeMalformedHost, malformedScheme: relativeMalformedScheme } = parseWithStatus(relativeURI, schemelessOptions);
@@ -30790,7 +30790,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
   const fastUri = {
     SCHEMES,
     normalize,
-    resolve: resolve4,
+    resolve: resolve5,
     resolveComponent,
     equal,
     serialize,
@@ -36171,7 +36171,7 @@ var StdioServerTransport = class {
   }
   send(message) {
     if (this._closed) return Promise.reject(/* @__PURE__ */ new Error("StdioServerTransport is closed"));
-    return new Promise((resolve4, reject) => {
+    return new Promise((resolve5, reject) => {
       const json2 = serializeMessage(message);
       let settled = false;
       const onError = (error62) => {
@@ -36186,14 +36186,14 @@ var StdioServerTransport = class {
         settled = true;
         this._stdout.off("error", onError);
         this._stdout.off("drain", onDrain);
-        resolve4();
+        resolve5();
       };
       this._stdout.once("error", onError);
       if (this._stdout.write(json2)) {
         if (settled) return;
         settled = true;
         this._stdout.off("error", onError);
-        resolve4();
+        resolve5();
       } else if (!settled) this._stdout.once("drain", onDrain);
     });
   }
@@ -37227,6 +37227,18 @@ var DOCS_CREATE_TABLES = `
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  -- Files of the index no longer on disk (see missing.ts)
+  CREATE TABLE IF NOT EXISTS doc_deleted_files (
+    file_path TEXT PRIMARY KEY,
+    noticed_at TEXT NOT NULL
+  );
+
+  -- Days the user worked in the project: the local date, and when its first hook ran (UTC)
+  CREATE TABLE IF NOT EXISTS work_days (
+    day TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_doc_chunks_file ON doc_chunks(file_path);
   CREATE INDEX IF NOT EXISTS idx_doc_chunks_category ON doc_chunks(category);
   CREATE INDEX IF NOT EXISTS idx_doc_sections_file ON doc_sections(file_path);
@@ -37524,11 +37536,11 @@ function docsFullVacuum(projectRoot) {
   const db = getDocsDb(projectRoot);
   db.exec("VACUUM");
 }
-function indexedFileCounts(projectRoot) {
+function readIndexedFiles(projectRoot) {
   if (!docsDbExists(projectRoot)) return [];
   const db = openReadOnly(getLocalDocsDbPath(projectRoot));
   try {
-    return allRows(db, "SELECT category, COUNT(DISTINCT file_path) AS files FROM doc_chunks GROUP BY category ORDER BY files DESC");
+    return allRows(db, "SELECT DISTINCT file_path, category FROM doc_chunks");
   } finally {
     db.close();
   }
@@ -37536,7 +37548,6 @@ function indexedFileCounts(projectRoot) {
 function getDocsIndexStatus(projectRoot) {
   const db = getDocsDb(projectRoot);
   const chunkCount = db.prepare("SELECT COUNT(*) as cnt FROM doc_chunks").get().cnt;
-  const fileCount = db.prepare("SELECT COUNT(*) as cnt FROM doc_index_state").get().cnt;
   const sectionCount = db.prepare("SELECT COUNT(*) as cnt FROM doc_sections").get().cnt;
   const categories = db.prepare(`
     SELECT category, COUNT(*) as chunk_count
@@ -37552,7 +37563,6 @@ function getDocsIndexStatus(projectRoot) {
   }
   return {
     totalChunks: chunkCount,
-    totalFiles: fileCount,
     totalSections: sectionCount,
     categories: categories.map((c) => ({ category: c.category, chunkCount: c.chunk_count })),
     sources,
@@ -37595,15 +37605,17 @@ function getSnapshotContent(projectRoot, snapshotId) {
   const db = getDocsDb(projectRoot);
   return getRow(db, "SELECT * FROM doc_snapshots WHERE snapshot_id = ?", snapshotId);
 }
-function cleanupOldSnapshots(projectRoot, maxAgeDays) {
+function deleteSnapshotsBefore(projectRoot, time3) {
   const db = getDocsDb(projectRoot);
-  const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1e3).toISOString();
-  const result = db.prepare("DELETE FROM doc_snapshots WHERE created_at < ?").run(cutoff);
+  const result = db.prepare("DELETE FROM doc_snapshots WHERE created_at < ?").run(time3);
   const deleted = Number(result.changes);
   if (deleted > 0) {
     docsIncrementalVacuum(projectRoot);
   }
   return deleted;
+}
+function getFilePassages(projectRoot, filePath) {
+  return allRows(getDocsDb(projectRoot), "SELECT * FROM doc_chunks WHERE file_path = ? ORDER BY start_line, part", filePath);
 }
 function getSnapshotStats(projectRoot) {
   const db = getDocsDb(projectRoot);
@@ -37630,6 +37642,92 @@ function getDocsChunkCount(projectRoot, category) {
   } catch {
     return 0;
   }
+}
+
+// src/docs/missing.ts
+import { lstatSync, readdirSync, statSync } from "fs";
+import { dirname as dirname2, resolve } from "path";
+var DELETED_FILE_WORK_DAYS = 10;
+var SNAPSHOT_WORK_DAYS = 3;
+function workDaysAgo(projectRoot, days) {
+  const row = getDocsDb(projectRoot).prepare("SELECT started_at FROM work_days ORDER BY day DESC LIMIT 1 OFFSET ?").get(days);
+  return row?.started_at ?? null;
+}
+function fileStateLookup(projectRoot, sources = getDocSources(projectRoot)) {
+  const goneFolders = sources.filter((s) => s.type === "directory" && s.path !== "" && !hasContent(resolve(projectRoot, s.path))).map((s) => `${s.path}/`);
+  return (path) => {
+    const state = stateOnDisk(resolve(projectRoot, path));
+    return state === "deleted" && goneFolders.some((folder) => path.startsWith(folder)) ? "unreachable" : state;
+  };
+}
+function hasContent(folder) {
+  try {
+    return readdirSync(folder).length > 0;
+  } catch {
+    return false;
+  }
+}
+function stateOnDisk(path) {
+  if (exists(path)) return "present";
+  for (let p = path; ; p = dirname2(p)) {
+    let isLink;
+    try {
+      isLink = lstatSync(p).isSymbolicLink();
+    } catch (err) {
+      if (!isNotFound(err) || dirname2(p) === p) return "unreachable";
+      continue;
+    }
+    return p === path || isLink && !exists(p) ? "unreachable" : "deleted";
+  }
+}
+function exists(path) {
+  try {
+    statSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function isNotFound(err) {
+  return ["ENOENT", "ENOTDIR"].includes(err.code ?? "");
+}
+function indexedFilesByState(projectRoot) {
+  const files = { present: [], deleted: [], unreachable: [] };
+  const stateOf = fileStateLookup(projectRoot);
+  const paths = allRows(getDocsDb(projectRoot), "SELECT file_path FROM doc_chunks UNION SELECT file_path FROM doc_index_state");
+  for (const { file_path } of paths) files[stateOf(file_path)].push(file_path);
+  return files;
+}
+function removeLongDeletedFiles(projectRoot) {
+  const db = getDocsDb(projectRoot);
+  const deleted = new Set(indexedFilesByState(projectRoot).deleted);
+  const known = new Map(allRows(db, "SELECT * FROM doc_deleted_files").map((r) => [r.file_path, r.noticed_at]));
+  const appeared = [...deleted].filter((path) => !known.has(path));
+  const back = [...known.keys()].filter((path) => !deleted.has(path));
+  if (appeared.length + back.length > 0) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    inTransaction(db, () => {
+      const add = db.prepare("INSERT OR IGNORE INTO doc_deleted_files (file_path, noticed_at) VALUES (?, ?)");
+      const forget = db.prepare("DELETE FROM doc_deleted_files WHERE file_path = ?");
+      for (const path of appeared) add.run(path, now);
+      for (const path of back) forget.run(path);
+    });
+  }
+  const limit = workDaysAgo(projectRoot, DELETED_FILE_WORK_DAYS);
+  const expired = limit === null ? [] : [...deleted].filter((path) => (known.get(path) ?? limit) < limit);
+  for (const path of expired) {
+    clearDocFile(projectRoot, path);
+    db.prepare("DELETE FROM doc_deleted_files WHERE file_path = ?").run(path);
+  }
+  if (expired.length > 0) docsIncrementalVacuum(projectRoot);
+  return { deleted: deleted.size - expired.length, removed: expired.length };
+}
+function countPresent(projectRoot, files) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const { file_path, category } of files) {
+    if (exists(resolve(projectRoot, file_path))) counts.set(category, (counts.get(category) ?? 0) + 1);
+  }
+  return [...counts].map(([category, n]) => ({ category, files: n })).sort((a, b) => b.files - a.files);
 }
 
 // src/embedding/ollama.ts
@@ -37843,7 +37941,7 @@ var INTRO = `souvenir searches this user's past Claude Code conversations and th
 var GUIDE = `- When the user refers to earlier work ("like we did for X", "as decided last time", "the previous version"), search with souvenir_search before asking them or looking elsewhere, then souvenir_read around_uuid for the full context.
 - After a context compaction, when the summary lacks a detail (a decision, an error message, a value), find it in the current session (souvenir_search with session_id "current") instead of asking the user to repeat it.
 - For an overview of a directory, use souvenir_tree rather than chains of ls/find/Glob: one call, noise hidden, with line counts (show_lines), recent changes (show_modified) and an extension filter (pattern).
-- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (per project, on request: "list" shows them), snapshotted at most every ~30 s while Claude Code works, for 3 days. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike a git checkout, which discards uncommitted work for good.
+- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (per project, on request: "list" shows them), snapshotted at most every ~30 s while Claude Code works, for 3 days of work. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike git checkout, which loses uncommitted work.
 - For work done in another project, search with project "all" (souvenir_projects lists them).
 - To learn why some code or a commit changed, search the commit hash or the file name in the conversations: the session that made the change holds the reason.
 - Past sessions are also resources (souvenir://session/<session_id>) that the user can cite with @; the @ list holds the 50 most recent of the project, souvenir_sessions lists them all, page by page.`;
@@ -37854,7 +37952,8 @@ ${indexedFilesLine()}${GUIDE}`;
 }
 function indexedFilesLine() {
   try {
-    const counts = indexedFileCounts(getConfig().cwd);
+    const root = getConfig().cwd;
+    const counts = countPresent(root, readIndexedFiles(root));
     if (counts.length === 0) return "";
     const files = counts.reduce((sum, c) => sum + c.files, 0);
     return `- This project has ${files} indexed file(s) (${counts.map((c) => c.category).join(", ")}): souvenir_search source "all" searches conversations and files, "project" files only.
@@ -38585,14 +38684,14 @@ function isToolResultEntry(entry) {
 }
 
 // src/transcript/discovery.ts
-import { readFileSync, readdirSync, existsSync as existsSync5, statSync } from "fs";
+import { readFileSync, readdirSync as readdirSync2, existsSync as existsSync5, statSync as statSync2 } from "fs";
 import { join as join4, basename, relative as relative2, sep as sep2 } from "path";
 var indexCache = /* @__PURE__ */ new Map();
 var SESSION_DIR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function listProjectDirsOnDisk() {
   const projectsDir = getProjectsDir();
   if (!existsSync5(projectsDir)) return [];
-  return readdirSync(projectsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  return readdirSync2(projectsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
 }
 function projectFolder(projectDir) {
   return listProjectDirsOnDisk().includes(projectDir) ? getProjectTranscriptDir(projectDir) : null;
@@ -38605,7 +38704,7 @@ function loadSessionIndex(projectDir) {
     return null;
   }
   try {
-    const stat = statSync(indexPath);
+    const stat = statSync2(indexPath);
     const cached2 = indexCache.get(projectDir);
     if (cached2 && cached2.mtime === stat.mtimeMs) {
       return cached2.data;
@@ -38625,7 +38724,7 @@ function listSourceFiles(projectDir) {
   const attachments = [];
   if (!dir) return { transcripts, attachments };
   const keyOf = (path) => relative2(getProjectsDir(), path).split(sep2).join("/");
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  for (const entry of readdirSync2(dir, { withFileTypes: true })) {
     const path = join4(dir, entry.name);
     if (entry.isFile() && entry.name.endsWith(".jsonl")) {
       transcripts.push({ path, fileKey: keyOf(path), sessionId: basename(entry.name, ".jsonl"), parentSessionId: null });
@@ -38647,7 +38746,7 @@ function listSourceFiles(projectDir) {
 }
 function walkFiles(dir) {
   const files = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  for (const entry of readdirSync2(dir, { withFileTypes: true })) {
     const path = join4(dir, entry.name);
     if (entry.isDirectory()) files.push(...walkFiles(path));
     else if (entry.isFile()) files.push(path);
@@ -38656,7 +38755,7 @@ function walkFiles(dir) {
 }
 
 // src/archive/archiver.ts
-import { closeSync, openSync, readFileSync as readFileSync2, readSync, statSync as statSync2 } from "fs";
+import { closeSync, openSync, readFileSync as readFileSync2, readSync, statSync as statSync3 } from "fs";
 import { setImmediate as nextTick } from "timers/promises";
 
 // src/utils/serial.ts
@@ -38688,7 +38787,7 @@ function archiveBacklog(projectDirs) {
     for (const source of listSourceFiles(projectDir).transcripts) {
       let size;
       try {
-        size = statSync2(source.path).size;
+        size = statSync3(source.path).size;
       } catch {
         continue;
       }
@@ -38770,7 +38869,7 @@ async function archiveTranscript(projectDir, source, signal) {
     const state = getArchivedFile(source.fileKey);
     let size;
     try {
-      size = statSync2(source.path).size;
+      size = statSync3(source.path).size;
     } catch {
       return added;
     }
@@ -38937,7 +39036,7 @@ function promptText(entry) {
   return "";
 }
 async function archiveAttachment(projectDir, source) {
-  const stat = statSync2(source.path);
+  const stat = statSync3(source.path);
   const db = getDb();
   const existing = getRow(db, "SELECT size, mtime_ms FROM attachment_rows WHERE file_key = ?", source.fileKey);
   if (existing && existing.size === stat.size && existing.mtime_ms === stat.mtimeMs) return false;
@@ -40140,6 +40239,27 @@ function applySessionDensityBoost(results) {
   return { results, sessionHitCounts };
 }
 
+// src/docs/search.ts
+var DELETED_WEIGHT = 0.8;
+var MAX_NEIGHBOURS = 4096;
+function searchFiles(projectRoot, identity, queryEmbedding, { count, category }) {
+  const stateOf = fileStateLookup(projectRoot);
+  const states2 = /* @__PURE__ */ new Map();
+  for (let topK = Math.min(count, MAX_NEIGHBOURS); ; topK = Math.min(topK * 2, MAX_NEIGHBOURS)) {
+    const found = searchDocsSemantic(projectRoot, identity, queryEmbedding, { topK, category });
+    const results = found.map((r) => {
+      let state = states2.get(r.file_path);
+      if (!state) states2.set(r.file_path, state = stateOf(r.file_path));
+      const similarity = 1 - r.distance;
+      return { ...r, state, score: state === "deleted" && similarity > 0 ? similarity * DELETED_WEIGHT : similarity };
+    });
+    results.sort((a, b) => b.score - a.score || a.chunk_id - b.chunk_id);
+    const complete = found.length < topK || topK === MAX_NEIGHBOURS;
+    const bestUnread = found.length > 0 ? 1 - found[found.length - 1].distance : 0;
+    if (complete || results.filter((r) => r.score > bestUnread).length >= count) return results.slice(0, count);
+  }
+}
+
 // src/tools/search.ts
 function resultCount(total, more) {
   return more ? `${total}+` : `${total}`;
@@ -40534,14 +40654,23 @@ function formatRelativeTime2(dateStr) {
   if (days < 30) return `${days}d ago`;
   return `${Math.floor(days / 30)}mo ago`;
 }
-function formatDocResult(result, index) {
-  const score = (1 - result.distance).toFixed(2);
+var STATE_LABELS = {
+  present: "",
+  deleted: " [DELETED: no longer on disk]",
+  unreachable: " [NOT FOUND: its drive or folder is not available]"
+};
+function formatDocResult(projectRoot, result, index) {
+  const score = result.score.toFixed(2);
   const modified = result.file_modified ? formatRelativeTime2(result.file_modified) : "???";
   const lines = [
     `--- Result ${index + 1} (score: ${score}) ---`,
-    `File: ${result.file_path} [${result.category}]`,
+    `File: ${result.file_path} [${result.category}]${STATE_LABELS[result.state]}`,
     `  Lines ${result.start_line}-${result.end_line} | Modified: ${modified}`
   ];
+  if (result.state === "deleted") {
+    const history = `souvenir_docs action="history" path="${result.file_path}"`;
+    lines.push(getSnapshotsForFile(projectRoot, result.file_path, 1).length > 0 ? `  Can be restored: ${history} lists its versions` : `  No version left to restore; its indexed passages: ${history}`);
+  }
   if (result.section_path) {
     lines.push(`  Section: ${result.section_path}`);
   }
@@ -40569,10 +40698,7 @@ async function performDocsSearch(params, config2, source, mode) {
   const maxResults = Math.min(params.max_results || 10, 50);
   const offset = params.offset || 0;
   const topK = offset + maxResults + 1;
-  const vecResults = searchDocsSemantic(projectRoot, provider.identity, queryEmbedding, {
-    topK,
-    category: categoryFilter
-  });
+  const vecResults = searchFiles(projectRoot, provider.identity, queryEmbedding, { count: topK, category: categoryFilter });
   const more = vecResults.length === topK;
   if (vecResults.length === 0) {
     const label = categoryFilter ? `${categoryFilter} files` : "project files";
@@ -40585,9 +40711,12 @@ async function performDocsSearch(params, config2, source, mode) {
   const sourceLabel = categoryFilter || "project";
   const header2 = `Found ${resultCount(total, more)} result(s) in ${sourceLabel} files for "${params.query}" (showing ${offset + 1}-${endIndex}):
 `;
-  const formatted = sliced.map((r, i) => formatDocResult(r, offset + i));
-  const next = vecResults[endIndex];
-  let footer = pageFooter(endIndex, maxResults, total, more, next && 1 - next.distance);
+  const formatted = sliced.map((r, i) => formatDocResult(projectRoot, r, offset + i));
+  let footer = pageFooter(endIndex, maxResults, total, more, vecResults[endIndex]?.score);
+  if (sliced.some((r) => r.state === "deleted")) {
+    footer += `
+Files marked [DELETED] are ranked lower, and leave the index after ${DELETED_FILE_WORK_DAYS} days of work in this project.`;
+  }
   const xrefHint = source === "all" ? null : await getTranscriptsXrefHint(params.query, config2);
   if (xrefHint) {
     footer += `
@@ -40606,10 +40735,10 @@ async function getDocsXrefHint(query, config2) {
       await provider.initialize();
     }
     const queryEmbedding = await provider.embedQuery(query);
-    const probeResults = searchDocsSemantic(projectRoot, provider.identity, queryEmbedding, { topK: 5 });
+    const probeResults = searchFiles(projectRoot, provider.identity, queryEmbedding, { count: 5 });
     if (probeResults.length > 0) {
-      const bestScore = (1 - probeResults[0].distance).toFixed(2);
-      const bestFile = probeResults[0].file_path;
+      const bestScore = probeResults[0].score.toFixed(2);
+      const bestFile = `${probeResults[0].file_path}${STATE_LABELS[probeResults[0].state]}`;
       const modified = probeResults[0].file_modified ? formatRelativeTime2(probeResults[0].file_modified) : "";
       return `--- Docs hint: ${probeResults.length}+ results in project files (best: ${bestScore} in ${bestFile}${modified ? `, modified ${modified}` : ""}). Use source="project" to search docs/code. ---`;
     }
@@ -41116,7 +41245,7 @@ function handleCleanOne(project, confirm2) {
 }
 
 // src/tools/index-mgmt.ts
-import { existsSync as existsSync7, statSync as statSync3 } from "fs";
+import { existsSync as existsSync7, statSync as statSync4 } from "fs";
 async function handleSouvenirIndex(params, ctx, confirm2) {
   let config2;
   try {
@@ -41304,7 +41433,7 @@ async function runBuild(config2, params, ctx, confirm2) {
   }
 }
 function databaseSize(dbPath) {
-  const size = (path) => existsSync7(path) ? statSync3(path).size : 0;
+  const size = (path) => existsSync7(path) ? statSync4(path).size : 0;
   return size(dbPath) + size(`${dbPath}-wal`);
 }
 function formatSize2(bytes) {
@@ -41326,13 +41455,13 @@ function runVacuum() {
 }
 
 // src/tools/docs.ts
-import { existsSync as existsSync8, statSync as statSync5, readFileSync as readFileSync5, writeFileSync } from "fs";
-import { resolve as resolve2, relative as relative4 } from "path";
+import { existsSync as existsSync8, statSync as statSync6, readFileSync as readFileSync5, writeFileSync } from "fs";
+import { resolve as resolve3, relative as relative4 } from "path";
 import { createHash as createHash5 } from "crypto";
 
 // src/docs/indexer.ts
-import { statSync as statSync4, readdirSync as readdirSync2, readFileSync as readFileSync4 } from "fs";
-import { join as join5, relative as relative3, resolve } from "path";
+import { statSync as statSync5, readdirSync as readdirSync3, readFileSync as readFileSync4 } from "fs";
+import { join as join5, relative as relative3, resolve as resolve2 } from "path";
 import { createHash as createHash4 } from "crypto";
 
 // src/docs/chunker.ts
@@ -41585,7 +41714,7 @@ function listFilesRecursive(dirPath, pattern, recursive2) {
   const results = [];
   let entries;
   try {
-    entries = readdirSync2(dirPath, { withFileTypes: true });
+    entries = readdirSync3(dirPath, { withFileTypes: true });
   } catch {
     return results;
   }
@@ -41624,7 +41753,7 @@ function resolveSourceFiles(projectRoot) {
   const sources = getDocSources(projectRoot);
   const fileSet = /* @__PURE__ */ new Map();
   for (const source of sources) {
-    const absoluteSource = resolve(projectRoot, source.path);
+    const absoluteSource = resolve2(projectRoot, source.path);
     if (source.type === "file") {
       if (!isSupportedExtension(absoluteSource)) continue;
       const cat = source.category || detectCategory(absoluteSource);
@@ -41674,7 +41803,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       detail: relativePath
     });
     try {
-      const stat = statSync4(absolutePath);
+      const stat = statSync5(absolutePath);
       if (stat.size > MAX_FILE_SIZE) {
         skipped++;
         continue;
@@ -41726,8 +41855,15 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       }
     }
   }
+  let deletedFiles = 0;
+  let removedFiles = 0;
+  if (!signal?.aborted) {
+    ({ deleted: deletedFiles, removed: removedFiles } = removeLongDeletedFiles(projectRoot));
+    if (removedFiles > 0) logger.info(`Removed ${removedFiles} long deleted file(s) from the index`);
+  }
   try {
-    const cleaned = cleanupOldSnapshots(projectRoot, 3);
+    const limit = workDaysAgo(projectRoot, SNAPSHOT_WORK_DAYS);
+    const cleaned = limit === null ? 0 : deleteSnapshotsBefore(projectRoot, limit);
     if (cleaned > 0) {
       logger.info(`Cleaned up ${cleaned} old snapshot(s)`);
     }
@@ -41737,7 +41873,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   logger.info(
     `Docs indexing complete: ${totalChunks} chunks, ${totalEmbedded} embedded, ${filesProcessed} files, ${skipped} skipped`
   );
-  return { totalChunks, totalEmbedded, filesProcessed, skipped, errors };
+  return { totalChunks, totalEmbedded, filesProcessed, skipped, deletedFiles, removedFiles, errors };
 }
 
 // src/docs/diff.ts
@@ -41911,12 +42047,12 @@ async function handleAdd(projectRoot, params) {
   if (!params.path) {
     return 'Error: "path" parameter is required for "add" action. Provide a file or directory path (relative to project root).';
   }
-  const absolutePath = resolve2(projectRoot, params.path);
+  const absolutePath = resolve3(projectRoot, params.path);
   const relativePath = relative4(projectRoot, absolutePath).replace(/\\/g, "/");
   if (!existsSync8(absolutePath)) {
     return `Error: Path "${params.path}" does not exist (resolved to ${absolutePath}).`;
   }
-  const stat = statSync5(absolutePath);
+  const stat = statSync6(absolutePath);
   const type = stat.isDirectory() ? "directory" : "file";
   if (type === "file" && !params.category) {
     const detected = detectCategory(absolutePath);
@@ -41981,7 +42117,7 @@ async function handleRemove(projectRoot, params) {
     return `Removed source ID ${params.source_id}. Existing indexed chunks remain until you run "build" with rebuild or "clear".`;
   }
   const sources = getDocSources(projectRoot);
-  const relativePath = relative4(projectRoot, resolve2(projectRoot, params.path)).replace(/\\/g, "/");
+  const relativePath = relative4(projectRoot, resolve3(projectRoot, params.path)).replace(/\\/g, "/");
   const match = sources.find((s) => s.path === relativePath);
   if (!match) {
     return `Error: No source found matching path "${params.path}". Use "list" to see all sources.`;
@@ -42024,7 +42160,14 @@ async function handleStatus(projectRoot) {
   const status = getDocsIndexStatus(projectRoot);
   const lines = ["Docs Index Status:\n"];
   lines.push(`  Chunks indexed: ${status.totalChunks}`);
-  lines.push(`  Files indexed: ${status.totalFiles}`);
+  const files = indexedFilesByState(projectRoot);
+  lines.push(`  Files indexed: ${files.present.length}`);
+  if (files.deleted.length > 0) {
+    lines.push(`  Deleted files: ${files.deleted.length} more, no longer on disk (marked and ranked lower in searches, removed after ${DELETED_FILE_WORK_DAYS} days of work in this project; "build" with rebuild=true removes them now)`);
+  }
+  if (files.unreachable.length > 0) {
+    lines.push(`  Not found: ${files.unreachable.length} more, on a drive or in a folder that is not available (kept; if the folder was deleted, "remove" it from the sources)`);
+  }
   lines.push(`  Markdown sections: ${status.totalSections}`);
   if (status.categories.length > 0) {
     lines.push("");
@@ -42051,11 +42194,10 @@ async function handleStatus(projectRoot) {
     lines.push(`
   Snapshots: ${snapStats.totalSnapshots} versions across ${snapStats.totalFiles} file(s) (${snapSizeKb} KB)`);
   }
-  const files = resolveSourceFiles(projectRoot);
   let pendingCount = 0;
-  for (const f of files) {
+  for (const f of resolveSourceFiles(projectRoot)) {
     try {
-      const stat = statSync5(f.absolutePath);
+      const stat = statSync6(f.absolutePath);
       const indexState = getDocIndexState(projectRoot, f.relativePath);
       if (!indexState || indexState.file_size !== stat.size || indexState.file_mtime !== stat.mtime.toISOString()) {
         pendingCount++;
@@ -42096,6 +42238,8 @@ async function handleBuild(projectRoot, config2, rebuild, confirm2) {
       `  Files processed: ${result.filesProcessed}`,
       `  Files skipped (unchanged): ${result.skipped}`
     ];
+    if (result.deletedFiles > 0) lines.push(`  Files no longer on disk: ${result.deletedFiles} (still searchable, marked [DELETED])`);
+    if (result.removedFiles > 0) lines.push(`  Files deleted long ago, removed from the index: ${result.removedFiles}`);
     if (result.errors.length > 0) {
       lines.push("");
       lines.push(`  Errors (${result.errors.length}):`);
@@ -42127,7 +42271,7 @@ async function handleSections(projectRoot, params) {
   if (!docsDbExists(projectRoot)) {
     return 'No docs database found. Index the file first with souvenir_docs action="add" then action="build".';
   }
-  const relativePath = relative4(projectRoot, resolve2(projectRoot, params.path)).replace(/\\/g, "/");
+  const relativePath = relative4(projectRoot, resolve3(projectRoot, params.path)).replace(/\\/g, "/");
   const sections = getDocSections(projectRoot, relativePath);
   if (sections.length === 0) {
     return `No sections found for "${relativePath}". The file may not be indexed or may not contain markdown headers. Run souvenir_docs action="build" if needed.`;
@@ -42148,9 +42292,17 @@ async function handleHistory(projectRoot, params) {
     return "No docs database found. Index files first to start capturing versions.";
   }
   if (params.path) {
-    const relativePath = relative4(projectRoot, resolve2(projectRoot, params.path)).replace(/\\/g, "/");
+    const relativePath = relative4(projectRoot, resolve3(projectRoot, params.path)).replace(/\\/g, "/");
     const snapshots = getSnapshotsForFile(projectRoot, relativePath);
     if (snapshots.length === 0) {
+      const passages = getFilePassages(projectRoot, relativePath);
+      if (passages.length > 0 && fileStateLookup(projectRoot)(relativePath) === "deleted") {
+        return [
+          `"${relativePath}" was deleted and has no version left to restore. Its indexed passages (consecutive ones may share lines):`,
+          ...passages.map((p) => `--- Lines ${p.start_line}-${p.end_line} ---
+${p.content_text}`)
+        ].join("\n\n");
+      }
       return `No version history for "${relativePath}". The file must be indexed and modified at least once to have snapshots.`;
     }
     const lines2 = [`Version history for ${relativePath} (${snapshots.length} version(s)):
@@ -42186,8 +42338,8 @@ async function handleFileDiff(projectRoot, params) {
   if (!docsDbExists(projectRoot)) {
     return "No docs database found. Index files first.";
   }
-  const relativePath = relative4(projectRoot, resolve2(projectRoot, params.path)).replace(/\\/g, "/");
-  const absolutePath = resolve2(projectRoot, params.path);
+  const relativePath = relative4(projectRoot, resolve3(projectRoot, params.path)).replace(/\\/g, "/");
+  const absolutePath = resolve3(projectRoot, params.path);
   let snapshotContent;
   let snapshotLabel;
   if (params.snapshot_id) {
@@ -42237,8 +42389,8 @@ async function handleRestore(projectRoot, params, confirm2) {
   if (!docsDbExists(projectRoot)) {
     return "No docs database found.";
   }
-  const relativePath = relative4(projectRoot, resolve2(projectRoot, params.path)).replace(/\\/g, "/");
-  const absolutePath = resolve2(projectRoot, params.path);
+  const relativePath = relative4(projectRoot, resolve3(projectRoot, params.path)).replace(/\\/g, "/");
+  const absolutePath = resolve3(projectRoot, params.path);
   const snapshot = getSnapshotContent(projectRoot, params.snapshot_id);
   if (!snapshot) {
     return `Error: Snapshot ID ${params.snapshot_id} not found.`;
@@ -42256,7 +42408,7 @@ async function handleRestore(projectRoot, params, confirm2) {
     try {
       const currentContent = readFileSync5(absolutePath, "utf-8");
       const currentHash = createHash5("sha256").update(currentContent).digest("hex");
-      const currentStat = statSync5(absolutePath);
+      const currentStat = statSync6(absolutePath);
       backupSnapshotCreated = insertSnapshot(
         projectRoot,
         relativePath,
@@ -42302,8 +42454,8 @@ async function handleVacuum(projectRoot) {
 }
 
 // src/tools/tree.ts
-import { readdirSync as readdirSync3, statSync as statSync6 } from "fs";
-import { join as join6, resolve as resolve3, extname as extname2 } from "path";
+import { readdirSync as readdirSync4, statSync as statSync7 } from "fs";
+import { join as join6, resolve as resolve4, extname as extname2 } from "path";
 import { createReadStream } from "fs";
 import { createInterface } from "readline";
 var SKIP_DIRS2 = /* @__PURE__ */ new Set([
@@ -42421,7 +42573,7 @@ function isBinaryExtension(ext) {
   return BINARY_EXTENSIONS.has(ext);
 }
 function countLines(filePath) {
-  return new Promise((resolve4) => {
+  return new Promise((resolve5) => {
     let count = 0;
     const rl = createInterface({
       input: createReadStream(filePath),
@@ -42430,8 +42582,8 @@ function countLines(filePath) {
     rl.on("line", () => {
       count++;
     });
-    rl.on("close", () => resolve4(count));
-    rl.on("error", () => resolve4(0));
+    rl.on("close", () => resolve5(count));
+    rl.on("error", () => resolve5(0));
   });
 }
 function formatRelativeTime3(mtimeMs) {
@@ -42460,7 +42612,7 @@ function walkTree(dir, currentDepth, opts, parentPrefixes) {
   let fileCount = 0;
   let items;
   try {
-    const dirents = readdirSync3(dir, { withFileTypes: true });
+    const dirents = readdirSync4(dir, { withFileTypes: true });
     items = dirents.filter((d) => d.isFile() || d.isDirectory()).map((d) => ({ name: d.name, isDir: d.isDirectory() }));
   } catch {
     return { entries, dirCount, fileCount };
@@ -42496,7 +42648,7 @@ function walkTree(dir, currentDepth, opts, parentPrefixes) {
         dirCount += 1;
         const entry = { name: item.name + "/", isDir: true, fullPath, prefixParts };
         try {
-          const peekItems = readdirSync3(fullPath, { withFileTypes: true });
+          const peekItems = readdirSync4(fullPath, { withFileTypes: true });
           let childFiles = 0, childDirs = 0, matchingFiles = 0;
           let matchExt = null;
           for (const peek of peekItems) {
@@ -42521,7 +42673,7 @@ function walkTree(dir, currentDepth, opts, parentPrefixes) {
       entry.ext = extname2(item.name).toLowerCase() || "(no ext)";
       if (opts.showModified) {
         try {
-          entry.mtimeMs = statSync6(fullPath).mtimeMs;
+          entry.mtimeMs = statSync7(fullPath).mtimeMs;
         } catch {
         }
       }
@@ -42664,12 +42816,12 @@ async function handleSouvenirTree(params) {
   const showModified = params.show_modified ?? false;
   const showStats = params.stats ?? false;
   const maxFiles = params.max_files ?? 0;
-  const targetDir = params.path ? resolve3(projectRoot, params.path) : projectRoot;
+  const targetDir = params.path ? resolve4(projectRoot, params.path) : projectRoot;
   if (!targetDir.startsWith(projectRoot) && targetDir !== projectRoot) {
     return `Error: Path "${params.path}" resolves outside the project root.`;
   }
   try {
-    readdirSync3(targetDir);
+    readdirSync4(targetDir);
   } catch {
     return `Error: Directory not found: ${params.path || projectRoot}`;
   }
@@ -42715,7 +42867,7 @@ async function waitForIndexing(timeoutMs = 5e3) {
   try {
     await Promise.race([
       _indexingPromise,
-      new Promise((resolve4) => setTimeout(resolve4, timeoutMs))
+      new Promise((resolve5) => setTimeout(resolve5, timeoutMs))
     ]);
   } catch {
   }
@@ -42968,7 +43120,7 @@ Sources:
 - "all": conversations, then project files, in two separate lists (their scores do not compare).
 Indexed files are always those of the current project, whatever "project", session, role and date filters say: these only apply to conversations.
 
-Results include session_id + entry_uuid (transcripts) or file_path + line range (docs). Cross-reference hints show matches in the other source when available.
+Results include session_id + entry_uuid (transcripts) or file_path + line range (docs). A file marked [DELETED] is no longer on disk: do not Read it. Cross-reference hints show matches in the other source when available.
 
 Workflow: souvenir_search \u2192 souvenir_read around_uuid for full context.`,
     annotations: READ_ONLY,
@@ -43089,7 +43241,7 @@ server.registerTool(
   {
     description: `This tool powers souvenir_search source="code"/"docs"/"config"/"project". Without it, semantic code search has nothing to search through. Add project files here so you can then ask conceptual questions via souvenir_search ("where is auth checked?", "find deprecated patterns", "how does error handling work?") that Grep cannot answer.
 
-The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s, kept 3 days (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
+The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s, kept 3 days of work in the project (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
 
 Setup (once per project): "add" path="src" \u2192 "add" path="docs" \u2192 "build". After that, background indexing keeps everything up to date.
 

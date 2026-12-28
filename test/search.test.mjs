@@ -1,62 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
+import { lib, startProject } from './project.mjs';
 
-const lib = await import('../test-dist/lib.js');
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const CONVERSATIONS = /^=== Conversations \(.+\) ===$/m;
 const FILES = /^=== Indexed files \(current project only: /m;
-let dir, root, server, embeddingDown;
+const { dir, root, embedding, addConversation, close } = await startProject();
 
-/** One vector per text, from its letters: the same words give close vectors. */
-function embed(text) {
-  const v = new Array(26).fill(0.01);
-  for (const c of text.toLowerCase()) if (c >= 'a' && c <= 'z') v[c.charCodeAt(0) - 97]++;
-  return v;
-}
-
-// The project root is read once per process: all the tests share one project
-before(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'souvenir-test-'));
-  root = join(dir, 'work');
-  mkdirSync(root);
-  server = createServer(async (req, res) => {
-    if (embeddingDown) return res.writeHead(400).end('embedding server down');
-    let body = '';
-    for await (const part of req) body += part;
-    res.setHeader('content-type', 'application/json');
-    if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'm:latest' }] }));
-    res.end(JSON.stringify({ embeddings: [JSON.parse(body).input].flat().map(embed) }));
-  });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  process.env.CLAUDE_CONFIG_DIR = dir;
-  process.env.CLAUDE_PROJECT_DIR = root;
-  process.env.CLAUDE_PLUGIN_OPTION_DB_PATH = '';
-  process.env.CLAUDE_PLUGIN_OPTION_EMBEDDING_PROVIDER = 'ollama';
-  process.env.CLAUDE_PLUGIN_OPTION_EMBEDDING_MODEL = 'm';
-  process.env.CLAUDE_PLUGIN_OPTION_EMBEDDING_DIMENSIONS = '';
-  process.env.CLAUDE_PLUGIN_OPTION_EMBEDDING_URL = `http://127.0.0.1:${server.address().port}`;
-  addConversation(root, SESSION, 'the walrus sings');
-});
-beforeEach(() => { embeddingDown = false; });
-after(async () => {
-  await lib.disposeSingletonProvider();
-  lib.closeDb();
-  lib.closeDocsDb();
-  server.closeAllConnections();
-  server.close();
-  rmSync(dir, { recursive: true, force: true });
-});
-
-function addConversation(cwd, sessionId, text) {
-  const folder = join(dir, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
-  mkdirSync(folder, { recursive: true });
-  const line = (type, uuid, content) => JSON.stringify({ type, uuid, sessionId, cwd, timestamp: '2026-12-01T10:00:00.000Z', message: { role: type, content } });
-  writeFileSync(join(folder, `${sessionId}.jsonl`), `${line('user', 'u1', text)}\n${line('assistant', 'a1', [{ type: 'text', text: 'Noted.' }])}\n`);
-}
+before(() => addConversation(root, SESSION, 'the walrus sings'));
+beforeEach(() => { embedding.down = false; });
+after(close);
 
 const all = (params) => lib.handleSouvenirSearch({ query: 'walrus', source: 'all', ...params });
 const halves = (answer) => {
@@ -124,7 +79,7 @@ test('one half that cannot be searched says why, the other is shown', async () =
   assert.doesNotMatch(bad, /walrus sings/);
   assert.match(stillThere, /File: guide1\.md/);
 
-  embeddingDown = true;
+  embedding.down = true;
   const [textOnly, failed] = halves(await all());
   assert.match(textOnly, /semantic search unavailable[\s\S]*walrus sings/);
   assert.match(failed, /Error: .*embedding server down/);
@@ -135,7 +90,7 @@ test('an unreadable index of files does not prevent the start; both halves faili
   writeFileSync(join(root, '.claude', 'ASymptOmatik', 'souvenir', 'docs.db'), 'not a database, only text '.repeat(500));
   assert.match(lib.buildInstructions(), /^souvenir searches/);
   assert.doesNotMatch(lib.buildInstructions(), /This project has/);
-  embeddingDown = false;
+  embedding.down = false;
   const [conversations, files] = halves(await all());
   assert.match(conversations, /walrus sings/);
   assert.match(files, /Error: .*not a database/);

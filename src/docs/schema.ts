@@ -71,6 +71,18 @@ export const DOCS_CREATE_TABLES = `
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  -- Files of the index no longer on disk (see missing.ts)
+  CREATE TABLE IF NOT EXISTS doc_deleted_files (
+    file_path TEXT PRIMARY KEY,
+    noticed_at TEXT NOT NULL
+  );
+
+  -- Days the user worked in the project: the local date, and when its first hook ran (UTC)
+  CREATE TABLE IF NOT EXISTS work_days (
+    day TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_doc_chunks_file ON doc_chunks(file_path);
   CREATE INDEX IF NOT EXISTS idx_doc_chunks_category ON doc_chunks(category);
   CREATE INDEX IF NOT EXISTS idx_doc_sections_file ON doc_sections(file_path);

@@ -22,7 +22,9 @@ import {
   insertSnapshot,
   getSnapshotStats,
   docsFullVacuum,
+  getFilePassages,
 } from '../docs/store.js';
+import { DELETED_FILE_WORK_DAYS, fileStateLookup, indexedFilesByState } from '../docs/missing.js';
 import { buildDocsIndex, resolveSourceFiles } from '../docs/indexer.js';
 import { detectCategory } from '../docs/chunker.js';
 import { computeDiff, formatUnifiedDiff } from '../docs/diff.js';
@@ -239,7 +241,14 @@ async function handleStatus(projectRoot: string): Promise<string> {
   const lines = ['Docs Index Status:\n'];
 
   lines.push(`  Chunks indexed: ${status.totalChunks}`);
-  lines.push(`  Files indexed: ${status.totalFiles}`);
+  const files = indexedFilesByState(projectRoot);
+  lines.push(`  Files indexed: ${files.present.length}`);
+  if (files.deleted.length > 0) {
+    lines.push(`  Deleted files: ${files.deleted.length} more, no longer on disk (marked and ranked lower in searches, removed after ${DELETED_FILE_WORK_DAYS} days of work in this project; "build" with rebuild=true removes them now)`);
+  }
+  if (files.unreachable.length > 0) {
+    lines.push(`  Not found: ${files.unreachable.length} more, on a drive or in a folder that is not available (kept; if the folder was deleted, "remove" it from the sources)`);
+  }
   lines.push(`  Markdown sections: ${status.totalSections}`);
 
   if (status.categories.length > 0) {
@@ -270,9 +279,8 @@ async function handleStatus(projectRoot: string): Promise<string> {
   }
 
   // Check for pending changes
-  const files = resolveSourceFiles(projectRoot);
   let pendingCount = 0;
-  for (const f of files) {
+  for (const f of resolveSourceFiles(projectRoot)) {
     try {
       const stat = statSync(f.absolutePath);
       const indexState = getDocIndexState(projectRoot, f.relativePath);
@@ -332,6 +340,8 @@ async function handleBuild(
       `  Files processed: ${result.filesProcessed}`,
       `  Files skipped (unchanged): ${result.skipped}`,
     ];
+    if (result.deletedFiles > 0) lines.push(`  Files no longer on disk: ${result.deletedFiles} (still searchable, marked [DELETED])`);
+    if (result.removedFiles > 0) lines.push(`  Files deleted long ago, removed from the index: ${result.removedFiles}`);
 
     if (result.errors.length > 0) {
       lines.push('');
@@ -424,6 +434,14 @@ async function handleHistory(
     const snapshots = getSnapshotsForFile(projectRoot, relativePath);
 
     if (snapshots.length === 0) {
+      const passages = getFilePassages(projectRoot, relativePath);
+      if (passages.length > 0 && fileStateLookup(projectRoot)(relativePath) === 'deleted') {
+        // All that is left of the file: given whole, to write it again
+        return [
+          `"${relativePath}" was deleted and has no version left to restore. Its indexed passages (consecutive ones may share lines):`,
+          ...passages.map((p) => `--- Lines ${p.start_line}-${p.end_line} ---\n${p.content_text}`),
+        ].join('\n\n');
+      }
       return `No version history for "${relativePath}". The file must be indexed and modified at least once to have snapshots.`;
     }
 

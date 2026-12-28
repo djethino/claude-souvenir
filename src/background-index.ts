@@ -25,6 +25,7 @@ import { createEmbeddingProvider } from './tools/helpers.js';
 import { buildIndex, upgradeOldChunks } from './db/indexer.js';
 import { buildDocsIndex } from './docs/indexer.js';
 import { docsDbExists, getDocSources } from './docs/store.js';
+import { recordWorkDay } from './docs/missing.js';
 import { getDb, getTranscriptsWithOldChunks } from './db/store.js';
 import { compactStorage } from './db/compact.js';
 import { CHUNK_TEXT_FORMAT } from './embedding/chunker.js';
@@ -121,6 +122,7 @@ async function index(): Promise<void> {
   const config = getConfig();
   const projectRoot = config.cwd;
   const hasDocs = docsDbExists(projectRoot) && getDocSources(projectRoot).length > 0;
+  if (hasDocs) recordWorkDay(projectRoot);
   const hasOutdated = getTranscriptsWithOldChunks(CHUNK_TEXT_FORMAT).length > 0;
   // Nothing to embed: the embedding server is not needed (nor reported when it is down)
   if (!config.currentProject && !hasDocs && !hasOutdated) return;
