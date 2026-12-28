@@ -124,15 +124,54 @@ test('files of a drive or folder that is not available are kept', async () => {
   rmSync(`${drive}-unplugged`, { recursive: true });
 });
 
-test('snapshots are kept 3 full days of work; a deleted file without any gives its passages', async () => {
-  write('a.md', '# Walrus\n\nFirst version.\n');
+/** Versions of a file, newest first; as if they had been saved `days` ago. */
+const versions = () => lib.getDocsDb(root).prepare('SELECT content FROM doc_snapshots ORDER BY snapshot_id DESC').all().map((r) => r.content);
+const age = (days) => lib.getDocsDb(root).prepare('UPDATE doc_snapshots SET created_at = ?').run(new Date(Date.now() - days * DAY).toISOString());
+
+test('the last version is always kept; a replaced one, however old, for 3 full days of work', async () => {
+  write('a.md', 'good');
   await build();
+  age(90);
+  work(...range(-20, 0));
+  await build();
+  assert.deepEqual(versions(), ['good']);
+  write('a.md', 'damaged');
+  await build(); // the good version is 90 days old, but was the current one until now
+  assert.deepEqual(versions(), ['damaged', 'good']);
+  work(1, 2, 3);
+  await build();
+  assert.deepEqual(versions(), ['damaged', 'good']);
+  work(4);
+  await build();
+  assert.deepEqual(versions(), ['damaged']);
+});
+
+test('a tracked file without a version gets one, unchanged; a deleted one keeps its last until it leaves the index', async () => {
+  write('a.md', 'walrus');
+  await build();
+  lib.getDocsDb(root).exec('DELETE FROM doc_snapshots');
+  assert.equal((await build()).filesProcessed, 0);
+  assert.deepEqual(versions(), ['walrus']);
+  await build();
+  assert.equal(versions().length, 1);
   remove('a.md');
   await build();
-  work(30, 31, 32);
+  work(...range(1, 10));
   await build();
-  assert.match(await docs({ action: 'history', path: 'a.md' }), /1 version/);
-  work(33);
+  assert.deepEqual(versions(), ['walrus']);
+  const id = count('SELECT snapshot_id AS n FROM doc_snapshots');
+  assert.match(await docs({ action: 'restore', path: 'a.md', snapshot_id: id }), /Restored/);
+  remove('a.md');
+  work(11);
+  assert.equal((await build()).removedFiles, 1);
+  assert.deepEqual(versions(), []);
+});
+
+test('a deleted file without any version gives its passages', async () => {
+  write('a.md', '# Walrus\n\nFirst version.\n');
+  await build();
+  lib.getDocsDb(root).exec('DELETE FROM doc_snapshots');
+  remove('a.md');
   await build();
   assert.match(await docs({ action: 'history', path: 'a.md' }), /no version left[\s\S]*First version\./);
   assert.match(await search(), /No version left to restore/);

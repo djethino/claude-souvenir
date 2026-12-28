@@ -213,7 +213,7 @@ server.registerTool(
   {
     description: `This tool powers souvenir_search source="code"/"docs"/"config"/"project". Without it, semantic code search has nothing to search through. Add project files here so you can then ask conceptual questions via souvenir_search ("where is auth checked?", "find deprecated patterns", "how does error handling work?") that Grep cannot answer.
 
-The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s, kept 3 days of work in the project (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
+The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s. The last version is always kept, a replaced one for 3 more days of work in the project (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
 
 Setup (once per project): "add" path="src" → "add" path="docs" → "build". After that, background indexing keeps everything up to date.
 

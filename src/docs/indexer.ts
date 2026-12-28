@@ -15,7 +15,8 @@ import {
   clearDocFile,
   prepareDocsVectorIndex,
   insertSnapshot,
-  deleteSnapshotsBefore,
+  deleteSnapshotsReplacedBefore,
+  getVersionedFiles,
 } from './store.js';
 import { SNAPSHOT_WORK_DAYS, removeLongDeletedFiles, workDaysAgo } from './missing.js';
 
@@ -164,6 +165,17 @@ export function resolveSourceFiles(
  */
 export const buildDocsIndex = serialized(runBuildDocsIndex);
 
+/** Save the current content of a file as a version, unless its last version is the same. */
+function saveSnapshot(projectRoot: string, absolutePath: string, relativePath: string, size: number): void {
+  try {
+    const content = readFileSync(absolutePath, 'utf-8');
+    const contentHash = createHash('sha256').update(content).digest('hex');
+    insertSnapshot(projectRoot, relativePath, content, contentHash, size);
+  } catch (err) {
+    logger.error(`Snapshot error for ${relativePath}:`, err);
+  }
+}
+
 async function runBuildDocsIndex(
   projectRoot: string,
   provider: EmbeddingProvider,
@@ -204,6 +216,7 @@ async function runBuildDocsIndex(
 
   onProgress?.({ phase: 'Scanning sources', current: 0, total: totalFiles });
 
+  const versioned = new Set(getVersionedFiles(projectRoot).map((f) => f.file_path));
   let totalChunks = 0;
   let totalEmbedded = 0;
   let filesProcessed = 0;
@@ -237,19 +250,14 @@ async function runBuildDocsIndex(
       if (!rebuild) {
         const indexState = getDocIndexState(projectRoot, relativePath);
         if (indexState && indexState.file_size === stat.size && indexState.file_mtime === fileMtime) {
+          // Every tracked file has a version to restore, even one that has not changed for long
+          if (!versioned.has(relativePath)) saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
           skipped++;
           continue;
         }
       }
 
-      // Snapshot file content before re-indexing (versioning)
-      try {
-        const content = readFileSync(absolutePath, 'utf-8');
-        const contentHash = createHash('sha256').update(content).digest('hex');
-        insertSnapshot(projectRoot, relativePath, content, contentHash, stat.size);
-      } catch (snapErr) {
-        logger.error(`Snapshot error for ${relativePath}:`, snapErr);
-      }
+      saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
 
       // Clear previous data for this file (re-index)
       clearDocFile(projectRoot, relativePath);
@@ -306,7 +314,7 @@ async function runBuildDocsIndex(
 
   try {
     const limit = workDaysAgo(projectRoot, SNAPSHOT_WORK_DAYS);
-    const cleaned = limit === null ? 0 : deleteSnapshotsBefore(projectRoot, limit);
+    const cleaned = limit === null ? 0 : deleteSnapshotsReplacedBefore(projectRoot, limit);
     if (cleaned > 0) {
       logger.info(`Cleaned up ${cleaned} old snapshot(s)`);
     }

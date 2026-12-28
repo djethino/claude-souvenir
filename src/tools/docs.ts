@@ -442,7 +442,7 @@ async function handleHistory(
           ...passages.map((p) => `--- Lines ${p.start_line}-${p.end_line} ---\n${p.content_text}`),
         ].join('\n\n');
       }
-      return `No version history for "${relativePath}". The file must be indexed and modified at least once to have snapshots.`;
+      return `No version history for "${relativePath}". Only files added to the index have versions, saved when they are indexed (action="build", or in the background).`;
     }
 
     const lines = [`Version history for ${relativePath} (${snapshots.length} version(s)):\n`];

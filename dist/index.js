@@ -37605,9 +37605,21 @@ function getSnapshotContent(projectRoot, snapshotId) {
   const db = getDocsDb(projectRoot);
   return getRow(db, "SELECT * FROM doc_snapshots WHERE snapshot_id = ?", snapshotId);
 }
-function deleteSnapshotsBefore(projectRoot, time3) {
+function deleteSnapshotsReplacedBefore(projectRoot, time3) {
   const db = getDocsDb(projectRoot);
-  const result = db.prepare("DELETE FROM doc_snapshots WHERE created_at < ?").run(time3);
+  const result = db.prepare(`
+    DELETE FROM doc_snapshots WHERE snapshot_id IN (
+      SELECT snapshot_id FROM (
+        SELECT snapshot_id, file_path, created_at,
+               LEAD(created_at) OVER (PARTITION BY file_path ORDER BY snapshot_id) AS replaced_at
+        FROM doc_snapshots
+      ) s
+      WHERE replaced_at < :time
+         OR (replaced_at IS NULL AND created_at < :time
+             AND NOT EXISTS (SELECT 1 FROM doc_index_state i WHERE i.file_path = s.file_path)
+             AND NOT EXISTS (SELECT 1 FROM doc_chunks c WHERE c.file_path = s.file_path))
+    )
+  `).run({ time: time3 });
   const deleted = Number(result.changes);
   if (deleted > 0) {
     docsIncrementalVacuum(projectRoot);
@@ -37941,7 +37953,7 @@ var INTRO = `souvenir searches this user's past Claude Code conversations and th
 var GUIDE = `- When the user refers to earlier work ("like we did for X", "as decided last time", "the previous version"), search with souvenir_search before asking them or looking elsewhere, then souvenir_read around_uuid for the full context.
 - After a context compaction, when the summary lacks a detail (a decision, an error message, a value), find it in the current session (souvenir_search with session_id "current") instead of asking the user to repeat it.
 - For an overview of a directory, use souvenir_tree rather than chains of ls/find/Glob: one call, noise hidden, with line counts (show_lines), recent changes (show_modified) and an extension filter (pattern).
-- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (per project, on request: "list" shows them), snapshotted at most every ~30 s while Claude Code works, for 3 days of work. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike git checkout, which loses uncommitted work.
+- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (per project, on request: "list" shows them), snapshotted at most every ~30 s: the last version always, replaced ones for 3 days of work. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike git checkout, which loses uncommitted work.
 - For work done in another project, search with project "all" (souvenir_projects lists them).
 - To learn why some code or a commit changed, search the commit hash or the file name in the conversations: the session that made the change holds the reason.
 - Past sessions are also resources (souvenir://session/<session_id>) that the user can cite with @; the @ list holds the 50 most recent of the project, souvenir_sessions lists them all, page by page.`;
@@ -41775,6 +41787,15 @@ function resolveSourceFiles(projectRoot) {
   return [...fileSet.values()];
 }
 var buildDocsIndex = serialized(runBuildDocsIndex);
+function saveSnapshot(projectRoot, absolutePath, relativePath, size) {
+  try {
+    const content = readFileSync4(absolutePath, "utf-8");
+    const contentHash = createHash4("sha256").update(content).digest("hex");
+    insertSnapshot(projectRoot, relativePath, content, contentHash, size);
+  } catch (err) {
+    logger.error(`Snapshot error for ${relativePath}:`, err);
+  }
+}
 async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   const { rebuild = false, onProgress, signal } = options;
   if (!provider.isReady()) {
@@ -41788,6 +41809,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   const files = resolveSourceFiles(projectRoot);
   const totalFiles = files.length;
   onProgress?.({ phase: "Scanning sources", current: 0, total: totalFiles });
+  const versioned = new Set(getVersionedFiles(projectRoot).map((f) => f.file_path));
   let totalChunks = 0;
   let totalEmbedded = 0;
   let filesProcessed = 0;
@@ -41812,17 +41834,12 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       if (!rebuild) {
         const indexState = getDocIndexState(projectRoot, relativePath);
         if (indexState && indexState.file_size === stat.size && indexState.file_mtime === fileMtime) {
+          if (!versioned.has(relativePath)) saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
           skipped++;
           continue;
         }
       }
-      try {
-        const content = readFileSync4(absolutePath, "utf-8");
-        const contentHash = createHash4("sha256").update(content).digest("hex");
-        insertSnapshot(projectRoot, relativePath, content, contentHash, stat.size);
-      } catch (snapErr) {
-        logger.error(`Snapshot error for ${relativePath}:`, snapErr);
-      }
+      saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
       clearDocFile(projectRoot, relativePath);
       const { chunks, sections } = chunkFile(absolutePath, relativePath, category);
       if (chunks.length === 0) {
@@ -41863,7 +41880,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   }
   try {
     const limit = workDaysAgo(projectRoot, SNAPSHOT_WORK_DAYS);
-    const cleaned = limit === null ? 0 : deleteSnapshotsBefore(projectRoot, limit);
+    const cleaned = limit === null ? 0 : deleteSnapshotsReplacedBefore(projectRoot, limit);
     if (cleaned > 0) {
       logger.info(`Cleaned up ${cleaned} old snapshot(s)`);
     }
@@ -42303,7 +42320,7 @@ async function handleHistory(projectRoot, params) {
 ${p.content_text}`)
         ].join("\n\n");
       }
-      return `No version history for "${relativePath}". The file must be indexed and modified at least once to have snapshots.`;
+      return `No version history for "${relativePath}". Only files added to the index have versions, saved when they are indexed (action="build", or in the background).`;
     }
     const lines2 = [`Version history for ${relativePath} (${snapshots.length} version(s)):
 `];
@@ -43241,7 +43258,7 @@ server.registerTool(
   {
     description: `This tool powers souvenir_search source="code"/"docs"/"config"/"project". Without it, semantic code search has nothing to search through. Add project files here so you can then ask conceptual questions via souvenir_search ("where is auth checked?", "find deprecated patterns", "how does error handling work?") that Grep cannot answer.
 
-The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s, kept 3 days of work in the project (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
+The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s. The last version is always kept, a replaced one for 3 more days of work in the project (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
 
 Setup (once per project): "add" path="src" \u2192 "add" path="docs" \u2192 "build". After that, background indexing keeps everything up to date.
 

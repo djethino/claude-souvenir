@@ -3036,9 +3036,31 @@ function insertSnapshot(projectRoot, filePath, content, contentHash, fileSize) {
   ).run(filePath, content, contentHash, fileSize, (/* @__PURE__ */ new Date()).toISOString());
   return true;
 }
-function deleteSnapshotsBefore(projectRoot, time) {
+function getVersionedFiles(projectRoot) {
   const db = getDocsDb(projectRoot);
-  const result = db.prepare("DELETE FROM doc_snapshots WHERE created_at < ?").run(time);
+  return db.prepare(`
+    SELECT file_path, COUNT(*) as snapshot_count,
+           MAX(created_at) as latest, MIN(created_at) as oldest
+    FROM doc_snapshots
+    GROUP BY file_path
+    ORDER BY latest DESC
+  `).all();
+}
+function deleteSnapshotsReplacedBefore(projectRoot, time) {
+  const db = getDocsDb(projectRoot);
+  const result = db.prepare(`
+    DELETE FROM doc_snapshots WHERE snapshot_id IN (
+      SELECT snapshot_id FROM (
+        SELECT snapshot_id, file_path, created_at,
+               LEAD(created_at) OVER (PARTITION BY file_path ORDER BY snapshot_id) AS replaced_at
+        FROM doc_snapshots
+      ) s
+      WHERE replaced_at < :time
+         OR (replaced_at IS NULL AND created_at < :time
+             AND NOT EXISTS (SELECT 1 FROM doc_index_state i WHERE i.file_path = s.file_path)
+             AND NOT EXISTS (SELECT 1 FROM doc_chunks c WHERE c.file_path = s.file_path))
+    )
+  `).run({ time });
   const deleted = Number(result.changes);
   if (deleted > 0) {
     docsIncrementalVacuum(projectRoot);
@@ -3229,6 +3251,15 @@ function resolveSourceFiles(projectRoot) {
   return [...fileSet.values()];
 }
 var buildDocsIndex = serialized(runBuildDocsIndex);
+function saveSnapshot(projectRoot, absolutePath, relativePath, size) {
+  try {
+    const content = readFileSync4(absolutePath, "utf-8");
+    const contentHash = createHash2("sha256").update(content).digest("hex");
+    insertSnapshot(projectRoot, relativePath, content, contentHash, size);
+  } catch (err) {
+    logger.error(`Snapshot error for ${relativePath}:`, err);
+  }
+}
 async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   const { rebuild = false, onProgress, signal } = options;
   if (!provider.isReady()) {
@@ -3242,6 +3273,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   const files = resolveSourceFiles(projectRoot);
   const totalFiles = files.length;
   onProgress?.({ phase: "Scanning sources", current: 0, total: totalFiles });
+  const versioned = new Set(getVersionedFiles(projectRoot).map((f) => f.file_path));
   let totalChunks = 0;
   let totalEmbedded = 0;
   let filesProcessed = 0;
@@ -3266,17 +3298,12 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       if (!rebuild) {
         const indexState = getDocIndexState(projectRoot, relativePath);
         if (indexState && indexState.file_size === stat.size && indexState.file_mtime === fileMtime) {
+          if (!versioned.has(relativePath)) saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
           skipped++;
           continue;
         }
       }
-      try {
-        const content = readFileSync4(absolutePath, "utf-8");
-        const contentHash = createHash2("sha256").update(content).digest("hex");
-        insertSnapshot(projectRoot, relativePath, content, contentHash, stat.size);
-      } catch (snapErr) {
-        logger.error(`Snapshot error for ${relativePath}:`, snapErr);
-      }
+      saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
       clearDocFile(projectRoot, relativePath);
       const { chunks, sections } = chunkFile(absolutePath, relativePath, category);
       if (chunks.length === 0) {
@@ -3317,7 +3344,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   }
   try {
     const limit = workDaysAgo(projectRoot, SNAPSHOT_WORK_DAYS);
-    const cleaned = limit === null ? 0 : deleteSnapshotsBefore(projectRoot, limit);
+    const cleaned = limit === null ? 0 : deleteSnapshotsReplacedBefore(projectRoot, limit);
     if (cleaned > 0) {
       logger.info(`Cleaned up ${cleaned} old snapshot(s)`);
     }

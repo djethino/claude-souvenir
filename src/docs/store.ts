@@ -641,10 +641,26 @@ export function getSnapshotContent(
   return getRow<DocSnapshotRow>(db, 'SELECT * FROM doc_snapshots WHERE snapshot_id = ?', snapshotId);
 }
 
-/** Delete the snapshots taken before a time (ISO, UTC). Returns how many. */
-export function deleteSnapshotsBefore(projectRoot: string, time: string): number {
+/**
+ * Delete the snapshots replaced by a newer one before a time (ISO, UTC): the version a file had for
+ * months is kept as long as any other once the file changes. The last snapshot of a file stays as
+ * long as the file is in the index; after that, its own date counts. Returns how many went.
+ */
+export function deleteSnapshotsReplacedBefore(projectRoot: string, time: string): number {
   const db = getDocsDb(projectRoot);
-  const result = db.prepare('DELETE FROM doc_snapshots WHERE created_at < ?').run(time);
+  const result = db.prepare(`
+    DELETE FROM doc_snapshots WHERE snapshot_id IN (
+      SELECT snapshot_id FROM (
+        SELECT snapshot_id, file_path, created_at,
+               LEAD(created_at) OVER (PARTITION BY file_path ORDER BY snapshot_id) AS replaced_at
+        FROM doc_snapshots
+      ) s
+      WHERE replaced_at < :time
+         OR (replaced_at IS NULL AND created_at < :time
+             AND NOT EXISTS (SELECT 1 FROM doc_index_state i WHERE i.file_path = s.file_path)
+             AND NOT EXISTS (SELECT 1 FROM doc_chunks c WHERE c.file_path = s.file_path))
+    )
+  `).run({ time });
 
   const deleted = Number(result.changes);
   if (deleted > 0) {
