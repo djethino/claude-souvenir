@@ -1,6 +1,6 @@
 # Souvenir
 
-Claude Code plugin (`asymptomatik-souvenir`) that gives Claude a memory across sessions: search past conversations by meaning or by exact text, search your project files, and recover earlier versions of tracked files.
+Claude Code plugin (`asymptomatik-souvenir`) that gives Claude a memory across sessions: search past conversations by meaning or by exact text, and search your project's documentation and code by meaning.
 
 ## Why
 
@@ -13,21 +13,19 @@ After context compaction, it gets worse: the summary captures *what* was done bu
 | "We discussed this yesterday" → "I don't have access to previous conversations" | `souvenir_search` → answer in seconds |
 | After compaction: lost decisions, re-does work | Full transcript searchable, recovers exact context |
 | Claude Code deletes transcripts after 30 days | Every session archived in full, readable and searchable for good |
-| Indexed file overwritten by mistake → gone | Automatic snapshots, diff and restore for tracked files |
-| New session on existing project → starts blind | Indexed project files, searchable by meaning not just keywords |
+| New session on existing project → starts blind | Indexed documentation and code, searchable by meaning not just keywords |
 
 ## What it does
 
 - **Keep every conversation** — every line of every session (and the large tool outputs and images Claude Code saves beside them) is archived in souvenir's database; Claude Code deletes its own transcripts after 30 days (`cleanupPeriodDays`), souvenir keeps them
 - **Search past conversations** — what was discussed, decided or built, in this project or across all of them
-- **Search project files** — index docs, code and config of the current project for search by meaning
-- **File versioning** — automatic snapshots of the files you add to the project index, with history, diff and restore (the last version always kept, replaced ones for 3 days of work)
+- **Search project files** — index the documentation of the current project, then its code and config, for search by meaning
 - **Read transcripts** — browse a past session or jump to the exact moment a search found
 - **Cite a past session with `@`** — the recent sessions of the project appear in Claude Code's `@` menu; citing one gives Claude its summary, the files it touched and its last exchanges
 - **Recap a session, explain a file** — the `recap` and `why` commands (MCP prompts)
 - **Ask before destroying** — restoring a file, clearing or rebuilding an index, deleting a deleted project's history: Claude Code asks you to confirm first
 - **Stay up to date by itself** — new messages are archived and indexed in the background as you work
-- **Tell Claude when to use it** — at the start of every session, Claude receives short instructions: search past work before asking you to repeat it, find a detail lost in a compaction, check a damaged file's history before anything else, prefer `souvenir_tree` for an overview
+- **Tell Claude when to use it** — at the start of every session, Claude receives short instructions: search past work before asking you to repeat it, find a detail lost in a compaction, prefer `souvenir_tree` for an overview
 
 ## How it works
 
@@ -129,8 +127,6 @@ Ask Claude in plain words; it picks the tools. Some examples:
 | "Find all sessions for this project" | `souvenir_sessions` |
 | "Recover context after compaction" | `souvenir_search query="..." session_id="current"` |
 | "Show me the project structure" | `souvenir_tree` or `souvenir_tree depth=2 stats=true` |
-| "What changed since the last snapshot?" | `souvenir_docs action="diff" path="src/index.ts"` |
-| "Recover a file after a destructive action" | `souvenir_docs action="history" path="src/index.ts"`, `action="diff" snapshot_id=5` (what restoring would erase), then `action="restore" snapshot_id=5` (you confirm) |
 | "Where were we last time?" | the `recap` prompt from the `/` menu, or cite the session with `@` |
 | "Why is this file like this?" | the `why` prompt with `src/index.ts` |
 
@@ -243,7 +239,7 @@ Display the directory tree of the current project with smart defaults.
 
 ### souvenir_docs
 
-Manage project file indexing (docs, code, config) and file versioning.
+Manage project file indexing: documentation, code, config.
 
 | Parameter | Description |
 |-----------|-------------|
@@ -257,7 +253,15 @@ Manage project file indexing (docs, code, config) and file versioning.
 
 **Sections**: `action="sections"` with a markdown file path gives the heading hierarchy with line numbers.
 
-**File versioning**: only the files added with `action="add"` are versioned. Nothing is added by default: it is set up per project, when you ask for it (`action="list"` shows what is tracked). Tracked files are snapshotted when background indexing detects a change, which runs while Claude Code works, at most every 30 s. The last version of each file is always kept, however old, so a file untouched for months can still be restored after a bad edit. A version replaced by a newer one is kept 3 more days of work: only days you work in the project with Claude Code count, not weekends or holidays.
+**File versions: not a backup, not a replacement for git.** The index keeps a text copy of the files it follows, which can help with work that was never committed. Do not rely on it: commit your work, and keep real backups. A version is missing when:
+
+- the file was never added with `action="add"` (nothing is added by default), its extension is not supported, or it is larger than 10 MB;
+- the embedding server was not answering: no version is taken without it;
+- the file changed again before it was read: versions are taken when background indexing sees a change, which runs while Claude Code works, at most every 30 s. What happens in between, or while Claude Code is closed, is not seen;
+- it was replaced by a newer version more than 3 days of work ago (only days you work in the project with Claude Code count). The last version of each followed file is kept;
+- the project's `docs.db` was deleted.
+
+Versions hold text read as UTF-8: do not restore a file saved in another encoding, its accented characters would be damaged.
 
 **Deleted files**: a file deleted from disk stays in the index for 10 days of work in the project, as its passages can be all that is left of it. Searches mark it `[DELETED]`, rank it below files on disk of close relevance, and say whether a version can be restored; without any, `history` gives its indexed passages. A file that comes back is a normal one again. When its drive or its added folder is not available, it is marked `[NOT FOUND]` and kept.
 
