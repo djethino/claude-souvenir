@@ -118,6 +118,8 @@ export function* archivedLines(fileKey: string, fromLine = 1): Generator<Archive
   const file = getArchivedFile(fileKey);
   if (!file) return;
   for (let next = fromLine; ;) {
+    // Read before the lines: another process may add some between two readings
+    const total = getArchivedFile(fileKey)?.line_count ?? 0;
     const old = oldRows<{ line_number: number; data: Uint8Array }>(db, OLD_LINES,
       `SELECT line_number, data FROM ${OLD_LINES} WHERE file_key = ? AND line_number >= ? AND line_number < ? ORDER BY line_number`,
       fileKey, next, next + OLD_LINES_PER_READ);
@@ -136,9 +138,8 @@ export function* archivedLines(fileKey: string, fromLine = 1): Generator<Archive
       }
       continue;
     }
-    // Lines are numbered without gaps: the end, or an archive that lost some
-    const total = getArchivedFile(fileKey)?.line_count ?? 0;
-    if (next <= total) throw new Error(`souvenir: line ${next} of ${total} of ${fileKey} is missing from the archive`);
+    // Lines are numbered without gaps: the end, or an archive that lost some (or was deleted meanwhile)
+    if (next <= total && getArchivedFile(fileKey)) throw new Error(`souvenir: line ${next} of ${total} of ${fileKey} is missing from the archive`);
     return;
   }
 }

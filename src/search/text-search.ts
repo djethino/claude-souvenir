@@ -132,7 +132,7 @@ export async function textSearch(options: TextSearchOptions): Promise<{
 
     // Oldest session first: a resumed session's copies of earlier entries are merged into the original
     const files = getArchivedFiles(projectDir).filter((f) => {
-      if (f.parent_session_id !== null && !includeSubagents) return false;
+      if (f.parent_session_id !== null && !includeSubagents && f.session_id !== sessionId) return false;
       return !sessionId || f.session_id === sessionId || (includeSubagents && f.parent_session_id === sessionId);
     }).sort((a, b) =>
       (a.first_timestamp ?? '').localeCompare(b.first_timestamp ?? '') || (a.last_timestamp ?? '').localeCompare(b.last_timestamp ?? ''));
@@ -183,7 +183,7 @@ export async function textSearch(options: TextSearchOptions): Promise<{
     const like = likeIsSafe ? `%${escapeLike(query)}%` : null;
     for (const chunk of iteratePartialSessionChunks(projectDir, like)) {
       if (sessionId && chunk.session_id !== sessionId) continue;
-      if (!includeSubagents && sessions.get(chunk.session_id)?.isSidechain) continue;
+      if (!includeSubagents && !sessionId && sessions.get(chunk.session_id)?.isSidechain) continue;
       if (dateFrom && chunk.timestamp && chunk.timestamp < dateFrom) continue;
       if (dateTo && chunk.timestamp && chunk.timestamp > dateTo) continue;
       if (role === 'user' && chunk.role !== 'turn') continue;

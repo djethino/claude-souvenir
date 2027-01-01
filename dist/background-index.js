@@ -1707,6 +1707,7 @@ function* archivedLines(fileKey, fromLine = 1) {
   const file = getArchivedFile(fileKey);
   if (!file) return;
   for (let next = fromLine; ; ) {
+    const total = getArchivedFile(fileKey)?.line_count ?? 0;
     const old = oldRows(
       db,
       OLD_LINES,
@@ -1729,8 +1730,7 @@ function* archivedLines(fileKey, fromLine = 1) {
       }
       continue;
     }
-    const total = getArchivedFile(fileKey)?.line_count ?? 0;
-    if (next <= total) throw new Error(`souvenir: line ${next} of ${total} of ${fileKey} is missing from the archive`);
+    if (next <= total && getArchivedFile(fileKey)) throw new Error(`souvenir: line ${next} of ${total} of ${fileKey} is missing from the archive`);
     return;
   }
 }

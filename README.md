@@ -149,7 +149,7 @@ Search through transcripts and/or project files.
 | `session_id` | Limit to a session. Use `"current"` for the active session |
 | `role` | `user` (passages containing a user message), `assistant` (containing a reply), or `both` |
 | `date_from` / `date_to` | ISO date range filter |
-| `include_subagents` | Include subagent/sidechain transcripts |
+| `include_subagents` | Also search what subagents wrote. Default: false, in every mode. A subagent named by `session_id` is always searched |
 | `max_results` | 1-50, default 10 (for each list with `source="all"`) |
 | `offset` | Pagination offset (in each list with `source="all"`) |
 | `case_sensitive` | For text mode |
@@ -253,7 +253,7 @@ Manage project file indexing: documentation, code, config.
 
 **Sections**: `action="sections"` with a markdown file path gives the heading hierarchy with line numbers.
 
-**File versions: not a backup, not a replacement for git.** The index keeps a text copy of the files it follows, which can help with work that was never committed. Do not rely on it: commit your work, and keep real backups. A version is missing when:
+**File versions: not a backup, not a replacement for git.** The index keeps a copy of the files it follows, which can help with work that was never committed. Do not rely on it: commit your work, and keep real backups. A version is missing when:
 
 - the file was never added with `action="add"` (nothing is added by default), or it is left out of its folder (see below);
 - the embedding server was not answering: no version is taken without it;
@@ -270,7 +270,7 @@ A version is an exact copy, whatever the encoding of the file. The exception is 
 | Folders of dependencies, builds and tools | `node_modules`, `dist`, `build`, `out`, `addons`, `venv`, `.venv`, `__pycache__`, `.git`, `.svn`, `.hg`, `.claude`, `.godot`, `.import` | Add the folder by its own path |
 | Hidden folders | Every other folder starting with a dot, except `.claude-plugin`, `.github`, `.vscode`, `.husky`, `.circleci`, `.devcontainer`, `.docker`, which are read | Add the folder by its own path |
 | Links | Symbolic links and junctions, to files or folders | Add the link by its own path |
-| Lock files | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` | Add the file by its own path |
+| Lock files | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` | Add the file by its own path (`yarn.lock` with a `category`) |
 | Unsupported types | Everything but the types below | Add the file by its own path, with a `category` |
 | Large files | Over 10 MB | Not possible |
 
@@ -305,7 +305,7 @@ To force a folder, add it by its own path, even when its parent is already added
 | "semantic search unavailable", or the status command shows the embedding failing | Start Ollama (`ollama serve` or the Ollama app), or fix `embedding_url` / `embedding_model` / `embedding_api_key`. `souvenir_index action="check"` gives the exact error |
 | "index was built with … but the current embedding settings give …" | Settings changed since indexing: restore them, or re-embed with `souvenir_index action="rebuild" project="all"` |
 | "requires Node.js >= 22.13" | Update Node.js; Claude Code runs the plugin with the `node` on your `PATH` |
-| "no sqlite-vec binary for linux-arm64" | Platform not supported yet; text search still works |
+| "no sqlite-vec binary for linux-arm64" | Platform not supported yet: nothing works there, text search included |
 | Settings change has no effect | Run `/reload-plugins` (or restart Claude Code) after `/plugin configure` |
 | "souvenir was updated: restart Claude Code to use it in this session" | Another session updated souvenir and its database; restart Claude Code (or `/mcp` → reconnect) in this one |
 | `souvenir.db` is still large after upgrading to 0.8 | Its content is converted in the background, up to 5 minutes at a time while you use Claude Code; the file shrinks once everything is converted. `souvenir_index status` shows what is left |
@@ -352,7 +352,7 @@ Hooks on Stop, UserPromptSubmit, PostToolUse and PreCompact start an asynchronou
 - **Global transcript index**: all sessions from all projects in one database; a search can span the current project, a specific one, or all — subagent transcripts included with `include_subagents=true`.
 - **SQLite WAL mode**: several agents can search while background indexing writes.
 - **Incremental indexing**: each transcript's progress is tracked (`index_state`); new sessions, including subagents', are picked up on the next hook.
-- **Cross-agent visibility**: decisions made in a subagent are discoverable from the main agent, and vice versa.
+- **Cross-agent visibility**: decisions made in a subagent are discoverable from the main agent (`include_subagents=true`), and vice versa.
 
 ### Source structure
 

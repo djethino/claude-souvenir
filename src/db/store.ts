@@ -565,6 +565,8 @@ export function searchSemantic(
     topK?: number;
     projectDir?: string;
     sessionId?: string;
+    /** Also the subagents' chunks (those of sessionId when given). A subagent named by sessionId is always searched. */
+    includeSubagents?: boolean;
     /** Only chunks containing a message from this speaker */
     speaker?: 'user' | 'assistant';
     dateFrom?: string;
@@ -583,35 +585,38 @@ export function searchSemantic(
     const add = (rows: Array<{ chunk_id: number; distance: number }>) => {
       for (const r of rows) if (!nearest.has(r.chunk_id)) nearest.set(r.chunk_id, r.distance);
     };
-    const speakers = [
-      ...(options.speaker === 'user' ? ['has_user = 1'] : []),
-      ...(options.speaker === 'assistant' ? ['has_assistant = 1'] : []),
-    ];
-    const search = (table: string, vector: string, blob: Uint8Array, filters: Array<[string, SQLInputValue]>, fixed: string[]) => add(allRows(db, `
+    type Filter = [sql: string, ...values: SQLInputValue[]];
+    const search = (table: string, vector: string, blob: Uint8Array, filters: Filter[]) => add(allRows(db, `
       SELECT chunk_id, distance FROM ${table}
-      WHERE embedding MATCH ${vector} AND k = ?${[...filters.map(([sql]) => sql), ...fixed].map((f) => ` AND ${f}`).join('')}`,
-      blob, topK, ...filters.map(([, value]) => value)));
-    const project: Array<[string, SQLInputValue]> = options.projectDir ? [['project_dir = ?', options.projectDir]] : [];
+      WHERE embedding MATCH ${vector} AND k = ?${filters.map(([sql]) => ` AND ${sql}`).join('')}`,
+      blob, topK, ...filters.flatMap(([, ...values]) => values)));
+
+    const common: Filter[] = [
+      ...(options.projectDir ? [['project_dir = ?', options.projectDir] as Filter] : []),
+      ...(options.speaker === 'user' ? [['has_user = 1'] as Filter] : []),
+      ...(options.speaker === 'assistant' ? [['has_assistant = 1'] as Filter] : []),
+    ];
+    const sessions = searchedSessions(options.sessionId, options.includeSubagents ?? false);
+    const inSessions = (column: string, key: 'id' | 'session_id'): Filter[] =>
+      (sessions ? [[`${column} IN (SELECT s.${key} FROM index_sessions s WHERE ${sessions.sql})`, ...sessions.values]] : []);
 
     // A chunk without timestamp has ts -1: a date filter excludes it
-    const dates: Array<[string, SQLInputValue]> = from === null && to === null ? []
-      : [['ts >= ?', BigInt(Math.max(0, from ?? 0))], ...(to === null ? [] : [['ts <= ?', BigInt(to)] as [string, SQLInputValue]])];
-    // One session id can exist in several projects
-    const sessions: Array<Array<[string, SQLInputValue]>> = options.sessionId
-      ? allRows<{ id: number }>(db, 'SELECT id FROM index_sessions WHERE session_id = ?', options.sessionId).map((s) => [['session = ?', BigInt(s.id)]])
-      : [[]];
-    for (const session of sessions) {
-      search(EXCERPT_VECTORS, 'vec_int8(?)', quantize(queryEmbedding), [...project, ...session, ...dates], speakers);
-    }
+    const dated = from !== null || to !== null;
+    search(EXCERPT_VECTORS, 'vec_int8(?)', quantize(queryEmbedding), [
+      ...common,
+      ...inSessions('session', 'id'),
+      ...(dated ? [['ts >= ?', BigInt(Math.max(0, from ?? 0))] as Filter] : []),
+      ...(to === null ? [] : [['ts <= ?', BigInt(to)] as Filter]),
+    ]);
 
     if (tableExists(db, CHUNK_VECTORS)) {
       const iso = (ms: number) => new Date(ms).toISOString();
       search(CHUNK_VECTORS, '?', vectorBlob(queryEmbedding), [
-        ...project,
-        ...(options.sessionId ? [['session_id = ?', options.sessionId] as [string, SQLInputValue]] : []),
-        ...(dates.length > 0 ? [['timestamp >= ?', iso(Math.max(0, from ?? 0))] as [string, SQLInputValue]] : []),
-        ...(to === null ? [] : [['timestamp <= ?', iso(to)] as [string, SQLInputValue]]),
-      ], speakers);
+        ...common,
+        ...inSessions('session_id', 'session_id'),
+        ...(dated ? [['timestamp >= ?', iso(Math.max(0, from ?? 0))] as Filter] : []),
+        ...(to === null ? [] : [['timestamp <= ?', iso(to)] as Filter]),
+      ]);
     }
 
     const row = db.prepare('SELECT * FROM chunk_rows WHERE chunk_id = ?');
@@ -620,6 +625,19 @@ export function searchSemantic(
       return chunk ? [{ ...chunk, distance }] : [];
     });
   }, 'read');
+}
+
+/** Which sessions a semantic search looks in, as a condition on index_sessions s; null for all of them. */
+function searchedSessions(sessionId: string | undefined, includeSubagents: boolean): { sql: string; values: string[] } | null {
+  const transcript = 'SELECT 1 FROM archive_files f WHERE f.session_id = s.session_id AND f.project_dir = s.project_dir';
+  if (sessionId) {
+    return includeSubagents
+      ? { sql: `(s.session_id = ? OR EXISTS (${transcript} AND f.parent_session_id = ?))`, values: [sessionId, sessionId] }
+      : { sql: 's.session_id = ?', values: [sessionId] };
+  }
+  // A partial subagent session has no transcript left: only its name (agent-…) tells it
+  return includeSubagents ? null
+    : { sql: `s.session_id NOT LIKE 'agent-%' AND NOT EXISTS (${transcript} AND f.parent_session_id IS NOT NULL)`, values: [] };
 }
 
 /**

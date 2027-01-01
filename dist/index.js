@@ -37884,7 +37884,7 @@ var INTRO = `souvenir searches this user's past Claude Code conversations and th
 var GUIDE = `- When the user refers to earlier work ("like we did for X", "as decided last time", "the previous version"), search with souvenir_search before asking them or looking elsewhere, then souvenir_read around_uuid for the full context.
 - After a context compaction, when the summary lacks a detail (a decision, an error message, a value), find it in the current session (souvenir_search with session_id "current") instead of asking the user to repeat it.
 - For an overview of a directory, use souvenir_tree rather than chains of ls/find/Glob: one call, noise hidden, with line counts (show_lines), recent changes (show_modified) and an extension filter (pattern).
-- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (per project, on request: "list" shows them), snapshotted at most every ~30 s, 10 versions each at most. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike git checkout, which loses uncommitted work.
+- When a file was damaged or lost (bad edit, wrong checkout, deletion): in a git repository, look at git first; what was committed is there. For work never committed, look at souvenir_docs "history": it may hold a copy of the files added to souvenir_docs ("list" shows them), not a backup. Before "restore", "diff" the snapshot against the current file to see what restoring would erase. git checkout and git restore also erase uncommitted work: check git diff before using them.
 - For work done in another project, search with project "all" (souvenir_projects lists them).
 - To learn why some code or a commit changed, search the commit hash or the file name in the conversations: the session that made the change holds the reason.
 - Past sessions are also resources (souvenir://session/<session_id>) that the user can cite with @; the @ list holds the 50 most recent of the project, souvenir_sessions lists them all, page by page.`;
@@ -38267,33 +38267,37 @@ function searchSemantic(identity, queryEmbedding, options = {}) {
     const add = (rows) => {
       for (const r of rows) if (!nearest.has(r.chunk_id)) nearest.set(r.chunk_id, r.distance);
     };
-    const speakers = [
-      ...options.speaker === "user" ? ["has_user = 1"] : [],
-      ...options.speaker === "assistant" ? ["has_assistant = 1"] : []
-    ];
-    const search = (table, vector, blob, filters, fixed) => add(allRows(
+    const search = (table, vector, blob, filters) => add(allRows(
       db,
       `
       SELECT chunk_id, distance FROM ${table}
-      WHERE embedding MATCH ${vector} AND k = ?${[...filters.map(([sql]) => sql), ...fixed].map((f) => ` AND ${f}`).join("")}`,
+      WHERE embedding MATCH ${vector} AND k = ?${filters.map(([sql]) => ` AND ${sql}`).join("")}`,
       blob,
       topK,
-      ...filters.map(([, value]) => value)
+      ...filters.flatMap(([, ...values]) => values)
     ));
-    const project = options.projectDir ? [["project_dir = ?", options.projectDir]] : [];
-    const dates = from === null && to === null ? [] : [["ts >= ?", BigInt(Math.max(0, from ?? 0))], ...to === null ? [] : [["ts <= ?", BigInt(to)]]];
-    const sessions = options.sessionId ? allRows(db, "SELECT id FROM index_sessions WHERE session_id = ?", options.sessionId).map((s) => [["session = ?", BigInt(s.id)]]) : [[]];
-    for (const session of sessions) {
-      search(EXCERPT_VECTORS, "vec_int8(?)", quantize(queryEmbedding), [...project, ...session, ...dates], speakers);
-    }
+    const common = [
+      ...options.projectDir ? [["project_dir = ?", options.projectDir]] : [],
+      ...options.speaker === "user" ? [["has_user = 1"]] : [],
+      ...options.speaker === "assistant" ? [["has_assistant = 1"]] : []
+    ];
+    const sessions = searchedSessions(options.sessionId, options.includeSubagents ?? false);
+    const inSessions = (column, key) => sessions ? [[`${column} IN (SELECT s.${key} FROM index_sessions s WHERE ${sessions.sql})`, ...sessions.values]] : [];
+    const dated = from !== null || to !== null;
+    search(EXCERPT_VECTORS, "vec_int8(?)", quantize(queryEmbedding), [
+      ...common,
+      ...inSessions("session", "id"),
+      ...dated ? [["ts >= ?", BigInt(Math.max(0, from ?? 0))]] : [],
+      ...to === null ? [] : [["ts <= ?", BigInt(to)]]
+    ]);
     if (tableExists(db, CHUNK_VECTORS)) {
       const iso = (ms) => new Date(ms).toISOString();
       search(CHUNK_VECTORS, "?", vectorBlob(queryEmbedding), [
-        ...project,
-        ...options.sessionId ? [["session_id = ?", options.sessionId]] : [],
-        ...dates.length > 0 ? [["timestamp >= ?", iso(Math.max(0, from ?? 0))]] : [],
+        ...common,
+        ...inSessions("session_id", "session_id"),
+        ...dated ? [["timestamp >= ?", iso(Math.max(0, from ?? 0))]] : [],
         ...to === null ? [] : [["timestamp <= ?", iso(to)]]
-      ], speakers);
+      ]);
     }
     const row = db.prepare("SELECT * FROM chunk_rows WHERE chunk_id = ?");
     return [...nearest].sort((x, y) => x[1] - y[1]).slice(0, topK).flatMap(([id, distance]) => {
@@ -38301,6 +38305,13 @@ function searchSemantic(identity, queryEmbedding, options = {}) {
       return chunk ? [{ ...chunk, distance }] : [];
     });
   }, "read");
+}
+function searchedSessions(sessionId, includeSubagents) {
+  const transcript = "SELECT 1 FROM archive_files f WHERE f.session_id = s.session_id AND f.project_dir = s.project_dir";
+  if (sessionId) {
+    return includeSubagents ? { sql: `(s.session_id = ? OR EXISTS (${transcript} AND f.parent_session_id = ?))`, values: [sessionId, sessionId] } : { sql: "s.session_id = ?", values: [sessionId] };
+  }
+  return includeSubagents ? null : { sql: `s.session_id NOT LIKE 'agent-%' AND NOT EXISTS (${transcript} AND f.parent_session_id IS NOT NULL)`, values: [] };
 }
 function getSessionChunks(projectDir, sessionId) {
   return allRows(getDb(), "SELECT * FROM chunk_rows WHERE project_dir = ? AND session_id = ? AND content_text IS NOT NULL ORDER BY line_number, part", projectDir, sessionId);
@@ -38472,6 +38483,7 @@ function* archivedLines(fileKey, fromLine = 1) {
   const file2 = getArchivedFile(fileKey);
   if (!file2) return;
   for (let next = fromLine; ; ) {
+    const total = getArchivedFile(fileKey)?.line_count ?? 0;
     const old = oldRows(
       db,
       OLD_LINES,
@@ -38494,8 +38506,7 @@ function* archivedLines(fileKey, fromLine = 1) {
       }
       continue;
     }
-    const total = getArchivedFile(fileKey)?.line_count ?? 0;
-    if (next <= total) throw new Error(`souvenir: line ${next} of ${total} of ${fileKey} is missing from the archive`);
+    if (next <= total && getArchivedFile(fileKey)) throw new Error(`souvenir: line ${next} of ${total} of ${fileKey} is missing from the archive`);
     return;
   }
 }
@@ -39279,7 +39290,7 @@ async function textSearch(options) {
   for (const projectDir of projectDirs) {
     const sessions = new Map(getSessions(projectDir, { includeSidechains: true }).map((s) => [s.sessionId, s]));
     const files = getArchivedFiles(projectDir).filter((f) => {
-      if (f.parent_session_id !== null && !includeSubagents) return false;
+      if (f.parent_session_id !== null && !includeSubagents && f.session_id !== sessionId) return false;
       return !sessionId || f.session_id === sessionId || includeSubagents && f.parent_session_id === sessionId;
     }).sort((a, b) => (a.first_timestamp ?? "").localeCompare(b.first_timestamp ?? "") || (a.last_timestamp ?? "").localeCompare(b.last_timestamp ?? ""));
     for (const file2 of files) {
@@ -39322,7 +39333,7 @@ async function textSearch(options) {
     const like = likeIsSafe ? `%${escapeLike(query)}%` : null;
     for (const chunk of iteratePartialSessionChunks(projectDir, like)) {
       if (sessionId && chunk.session_id !== sessionId) continue;
-      if (!includeSubagents && sessions.get(chunk.session_id)?.isSidechain) continue;
+      if (!includeSubagents && !sessionId && sessions.get(chunk.session_id)?.isSidechain) continue;
       if (dateFrom && chunk.timestamp && chunk.timestamp < dateFrom) continue;
       if (dateTo && chunk.timestamp && chunk.timestamp > dateTo) continue;
       if (role === "user" && chunk.role !== "turn") continue;
@@ -40506,6 +40517,7 @@ async function performSemanticSearch(params, projectDirs, maxResults, ctx) {
       topK,
       projectDir,
       sessionId: params.session_id,
+      includeSubagents: params.include_subagents ?? false,
       speaker: params.role === "both" ? void 0 : params.role,
       dateFrom: params.date_from,
       dateTo: params.date_to
@@ -40578,6 +40590,7 @@ async function performHybridSearch(params, projectDirs, maxResults, ctx) {
         topK: depth,
         projectDir,
         sessionId: params.session_id,
+        includeSubagents: params.include_subagents ?? false,
         speaker: params.role === "both" ? void 0 : params.role,
         dateFrom: params.date_from,
         dateTo: params.date_to
@@ -43188,7 +43201,7 @@ Workflow: souvenir_search \u2192 souvenir_read around_uuid for full context.`,
       role: external_exports.enum(["user", "assistant", "both"]).optional().describe('Filter by message role. Default: "both".'),
       date_from: external_exports.string().optional().describe("ISO date string. Only search entries after this date."),
       date_to: external_exports.string().optional().describe("ISO date string. Only search entries before this date."),
-      include_subagents: external_exports.boolean().optional().describe("Also search subagent/sidechain transcripts. Default: false."),
+      include_subagents: external_exports.boolean().optional().describe("Also search what subagents wrote (left out otherwise, in every mode; a subagent named by session_id is always searched). Default: false."),
       max_results: external_exports.number().int().min(1).max(50).optional().describe('Maximum results to return (for each list with source="all"). Default: 10.'),
       offset: external_exports.number().int().min(0).optional().describe('Skip first N results (of each list with source="all") for pagination. Default: 0.'),
       case_sensitive: external_exports.boolean().optional().describe("For text mode: case-sensitive matching. Default: false."),
@@ -43298,7 +43311,7 @@ server.registerTool(
 
 An added folder is followed: new files and subfolders are indexed by themselves. Left out of it: dependency, build and hidden folders (node_modules, dist, build, out, addons...), links, lock files, unsupported types, files over 10 MB; "add", "list" and "status" say which. To index such a folder anyway, "add" it by its own path, even if its parent is added.
 
-A few versions of the added files are also kept in the background, taken at most every ~30 s while Claude Code works: the 5 latest, and up to 5 older ones about an hour apart (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
+A few versions of the added files are also kept in the background, taken at most every ~30 s while Claude Code works: the 5 latest, and up to 5 older ones about an hour apart (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor), look at git first: what was committed is there. For work never committed: "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
 
 Setup (once per project): "add" path="src" \u2192 "add" path="docs" \u2192 "build". After that, background indexing keeps everything up to date.
 

@@ -354,6 +354,7 @@ async function performSemanticSearch(
     role?: 'user' | 'assistant' | 'both';
     date_from?: string;
     date_to?: string;
+    include_subagents?: boolean;
     max_results?: number;
     offset?: number;
   },
@@ -384,6 +385,7 @@ async function performSemanticSearch(
       topK,
       projectDir,
       sessionId: params.session_id,
+      includeSubagents: params.include_subagents ?? false,
       speaker: params.role === 'both' ? undefined : params.role,
       dateFrom: params.date_from,
       dateTo: params.date_to,
@@ -493,6 +495,7 @@ async function performHybridSearch(
         topK: depth,
         projectDir,
         sessionId: params.session_id,
+        includeSubagents: params.include_subagents ?? false,
         speaker: params.role === 'both' ? undefined : params.role,
         dateFrom: params.date_from,
         dateTo: params.date_to,
