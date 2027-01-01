@@ -213,7 +213,9 @@ server.registerTool(
   {
     description: `This tool powers souvenir_search source="code"/"docs"/"config"/"project". Without it, semantic code search has nothing to search through. Add project files here so you can then ask conceptual questions via souvenir_search ("where is auth checked?", "find deprecated patterns", "how does error handling work?") that Grep cannot answer.
 
-The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s. The last version is always kept, a replaced one for 3 more days of work in the project (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
+An added folder is followed: new files and subfolders are indexed by themselves. Left out of it: dependency, build and hidden folders (node_modules, dist, build, out, addons...), links, lock files, unsupported types, files over 10 MB; "add", "list" and "status" say which. To index such a folder anyway, "add" it by its own path, even if its parent is added.
+
+A few versions of the added files are also kept in the background, taken at most every ~30 s while Claude Code works: the 5 latest, and up to 5 older ones about an hour apart (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
 
 Setup (once per project): "add" path="src" → "add" path="docs" → "build". After that, background indexing keeps everything up to date.
 

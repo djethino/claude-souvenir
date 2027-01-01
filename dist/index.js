@@ -36310,8 +36310,8 @@ var PROVIDER_DEFAULTS = {
 var _config = null;
 function resolvePathToProject(path) {
   const projectDir = cwdToProjectDir(path);
-  const projectPath = join2(getProjectsDir(), projectDir);
-  if (existsSync(projectPath)) {
+  const projectPath2 = join2(getProjectsDir(), projectDir);
+  if (existsSync(projectPath2)) {
     return projectDir;
   }
   return null;
@@ -37569,76 +37569,8 @@ function getDocsIndexStatus(projectRoot) {
     dbSizeBytes
   };
 }
-function insertSnapshot(projectRoot, filePath, content, contentHash, fileSize) {
-  const db = getDocsDb(projectRoot);
-  const latest = db.prepare(
-    "SELECT content_hash FROM doc_snapshots WHERE file_path = ? ORDER BY created_at DESC LIMIT 1"
-  ).get(filePath);
-  if (latest && latest.content_hash === contentHash) {
-    return false;
-  }
-  db.prepare(
-    "INSERT INTO doc_snapshots (file_path, content, content_hash, file_size, created_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(filePath, content, contentHash, fileSize, (/* @__PURE__ */ new Date()).toISOString());
-  return true;
-}
-function getSnapshotsForFile(projectRoot, filePath, limit = 50) {
-  const db = getDocsDb(projectRoot);
-  return allRows(
-    db,
-    "SELECT snapshot_id, file_path, content_hash, file_size, created_at FROM doc_snapshots WHERE file_path = ? ORDER BY created_at DESC LIMIT ?",
-    filePath,
-    limit
-  );
-}
-function getVersionedFiles(projectRoot) {
-  const db = getDocsDb(projectRoot);
-  return db.prepare(`
-    SELECT file_path, COUNT(*) as snapshot_count,
-           MAX(created_at) as latest, MIN(created_at) as oldest
-    FROM doc_snapshots
-    GROUP BY file_path
-    ORDER BY latest DESC
-  `).all();
-}
-function getSnapshotContent(projectRoot, snapshotId) {
-  const db = getDocsDb(projectRoot);
-  return getRow(db, "SELECT * FROM doc_snapshots WHERE snapshot_id = ?", snapshotId);
-}
-function deleteSnapshotsReplacedBefore(projectRoot, time3) {
-  const db = getDocsDb(projectRoot);
-  const result = db.prepare(`
-    DELETE FROM doc_snapshots WHERE snapshot_id IN (
-      SELECT snapshot_id FROM (
-        SELECT snapshot_id, file_path, created_at,
-               LEAD(created_at) OVER (PARTITION BY file_path ORDER BY snapshot_id) AS replaced_at
-        FROM doc_snapshots
-      ) s
-      WHERE replaced_at < :time
-         OR (replaced_at IS NULL AND created_at < :time
-             AND NOT EXISTS (SELECT 1 FROM doc_index_state i WHERE i.file_path = s.file_path)
-             AND NOT EXISTS (SELECT 1 FROM doc_chunks c WHERE c.file_path = s.file_path))
-    )
-  `).run({ time: time3 });
-  const deleted = Number(result.changes);
-  if (deleted > 0) {
-    docsIncrementalVacuum(projectRoot);
-  }
-  return deleted;
-}
 function getFilePassages(projectRoot, filePath) {
   return allRows(getDocsDb(projectRoot), "SELECT * FROM doc_chunks WHERE file_path = ? ORDER BY start_line, part", filePath);
-}
-function getSnapshotStats(projectRoot) {
-  const db = getDocsDb(projectRoot);
-  const total = db.prepare("SELECT COUNT(*) as cnt FROM doc_snapshots").get();
-  const files = db.prepare("SELECT COUNT(DISTINCT file_path) as cnt FROM doc_snapshots").get();
-  const size = db.prepare("SELECT COALESCE(SUM(LENGTH(content)), 0) as total FROM doc_snapshots").get();
-  return {
-    totalSnapshots: total.cnt,
-    totalFiles: files.cnt,
-    totalSizeBytes: size.total
-  };
 }
 function getDocsChunkCount(projectRoot, category) {
   try {
@@ -37660,7 +37592,6 @@ function getDocsChunkCount(projectRoot, category) {
 import { lstatSync, readdirSync, statSync } from "fs";
 import { dirname as dirname2, resolve } from "path";
 var DELETED_FILE_WORK_DAYS = 10;
-var SNAPSHOT_WORK_DAYS = 3;
 function workDaysAgo(projectRoot, days) {
   const row = getDocsDb(projectRoot).prepare("SELECT started_at FROM work_days ORDER BY day DESC LIMIT 1 OFFSET ?").get(days);
   return row?.started_at ?? null;
@@ -37953,7 +37884,7 @@ var INTRO = `souvenir searches this user's past Claude Code conversations and th
 var GUIDE = `- When the user refers to earlier work ("like we did for X", "as decided last time", "the previous version"), search with souvenir_search before asking them or looking elsewhere, then souvenir_read around_uuid for the full context.
 - After a context compaction, when the summary lacks a detail (a decision, an error message, a value), find it in the current session (souvenir_search with session_id "current") instead of asking the user to repeat it.
 - For an overview of a directory, use souvenir_tree rather than chains of ls/find/Glob: one call, noise hidden, with line counts (show_lines), recent changes (show_modified) and an extension filter (pattern).
-- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (per project, on request: "list" shows them), snapshotted at most every ~30 s: the last version always, replaced ones for 3 days of work. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike git checkout, which loses uncommitted work.
+- When a file was damaged or lost (bad edit, wrong checkout, deletion), look at souvenir_docs "history" before any other attempt. Only the files added to souvenir_docs are kept (per project, on request: "list" shows them), snapshotted at most every ~30 s, 10 versions each at most. Before "restore", "diff" the chosen snapshot against the current file to see what restoring would erase. Restore saves the current state as a snapshot first (it can be undone), unlike git checkout, which loses uncommitted work.
 - For work done in another project, search with project "all" (souvenir_projects lists them).
 - To learn why some code or a commit changed, search the commit hash or the file name in the conversations: the session that made the change holds the reason.
 - Past sessions are also resources (souvenir://session/<session_id>) that the user can cite with @; the @ list holds the 50 most recent of the project, souvenir_sessions lists them all, page by page.`;
@@ -40251,6 +40182,83 @@ function applySessionDensityBoost(results) {
   return { results, sessionHitCounts };
 }
 
+// src/docs/versions.ts
+import { readFileSync as readFileSync3 } from "fs";
+import { createHash as createHash3 } from "crypto";
+var LATEST_VERSIONS = 5;
+var OLDER_VERSIONS = 5;
+var OLDER_VERSIONS_GAP_MS = 60 * 60 * 1e3;
+var MAX_VERSIONS = LATEST_VERSIONS + OLDER_VERSIONS;
+var DAMAGED = "(typeof(content) = 'text' AND instr(content, char(65533)) > 0)";
+var META = `snapshot_id, file_path, content_hash, file_size, created_at, ${DAMAGED} AS damaged`;
+function saveVersion(projectRoot, absolutePath, filePath) {
+  const bytes = readFileSync3(absolutePath);
+  const hash2 = createHash3("sha256").update(bytes).digest("hex");
+  const last = getFileVersions(projectRoot, filePath, 1)[0];
+  if (last && last.content_hash === hash2 && !last.damaged) return false;
+  getDocsDb(projectRoot).prepare("INSERT INTO doc_snapshots (file_path, content, content_hash, file_size, created_at) VALUES (?, ?, ?, ?, ?)").run(filePath, exactText(bytes) ?? bytes, hash2, bytes.length, (/* @__PURE__ */ new Date()).toISOString());
+  return true;
+}
+function exactText(bytes) {
+  const text2 = bytes.toString("utf-8");
+  return !/[\0\uFFFD]/.test(text2) && Buffer.from(text2, "utf-8").equals(bytes) ? text2 : null;
+}
+function getFileVersions(projectRoot, filePath, limit = -1) {
+  return allRows(getDocsDb(projectRoot), `SELECT ${META} FROM doc_snapshots WHERE file_path = ? ORDER BY snapshot_id DESC LIMIT ?`, filePath, limit);
+}
+function getVersion(projectRoot, id) {
+  const row = getRow(getDocsDb(projectRoot), `SELECT ${META}, content FROM doc_snapshots WHERE snapshot_id = ?`, id);
+  if (!row) return null;
+  const { content, ...version2 } = row;
+  return { ...version2, bytes: typeof content === "string" ? Buffer.from(content, "utf-8") : Buffer.from(content) };
+}
+function getVersionedFiles(projectRoot) {
+  return allRows(getDocsDb(projectRoot), "SELECT file_path, COUNT(*) AS versions, MAX(created_at) AS latest FROM doc_snapshots GROUP BY file_path ORDER BY latest DESC");
+}
+function filesWithUsableVersion(projectRoot) {
+  const rows = allRows(
+    getDocsDb(projectRoot),
+    `SELECT file_path FROM doc_snapshots WHERE snapshot_id IN (SELECT MAX(snapshot_id) FROM doc_snapshots GROUP BY file_path) AND NOT ${DAMAGED}`
+  );
+  return new Set(rows.map((r) => r.file_path));
+}
+function getVersionStats(projectRoot) {
+  const row = getRow(
+    getDocsDb(projectRoot),
+    "SELECT COUNT(*) AS versions, COUNT(DISTINCT file_path) AS files, COALESCE(SUM(file_size), 0) AS bytes FROM doc_snapshots"
+  );
+  return row ?? { versions: 0, files: 0, bytes: 0 };
+}
+function dropOldVersions(projectRoot, isFollowed) {
+  const db = getDocsDb(projectRoot);
+  const indexed = new Set(allRows(db, "SELECT file_path FROM doc_index_state UNION SELECT file_path FROM doc_chunks").map((r) => r.file_path));
+  const drop = [];
+  for (const { file_path, versions } of getVersionedFiles(projectRoot)) {
+    const gone = !indexed.has(file_path) && !isFollowed(file_path);
+    if (!gone && versions <= LATEST_VERSIONS) continue;
+    const all = getFileVersions(projectRoot, file_path);
+    drop.push(...gone ? all.map((v) => v.snapshot_id) : versionsToDrop(all));
+  }
+  if (drop.length === 0) return 0;
+  inTransaction(db, () => {
+    const remove = db.prepare("DELETE FROM doc_snapshots WHERE snapshot_id = ?");
+    for (const id of drop) remove.run(id);
+  });
+  docsIncrementalVacuum(projectRoot);
+  return drop.length;
+}
+function versionsToDrop(versions) {
+  const time3 = (v) => Date.parse(v.created_at);
+  const kept = [];
+  const drop = [];
+  for (let i = versions.length - 1; i >= LATEST_VERSIONS; i--) {
+    const previous = kept[kept.length - 1];
+    if (!previous || time3(versions[i - 1]) - time3(previous) >= OLDER_VERSIONS_GAP_MS) kept.push(versions[i]);
+    else drop.push(versions[i].snapshot_id);
+  }
+  return [...drop, ...kept.slice(0, Math.max(0, kept.length - OLDER_VERSIONS)).map((v) => v.snapshot_id)];
+}
+
 // src/docs/search.ts
 var DELETED_WEIGHT = 0.8;
 var MAX_NEIGHBOURS = 4096;
@@ -40681,7 +40689,7 @@ function formatDocResult(projectRoot, result, index) {
   ];
   if (result.state === "deleted") {
     const history = `souvenir_docs action="history" path="${result.file_path}"`;
-    lines.push(getSnapshotsForFile(projectRoot, result.file_path, 1).length > 0 ? `  Can be restored: ${history} lists its versions` : `  No version left to restore; its indexed passages: ${history}`);
+    lines.push(getFileVersions(projectRoot, result.file_path).some((v) => !v.damaged) ? `  Can be restored: ${history} lists its versions` : `  No version left to restore; its indexed passages: ${history}`);
   }
   if (result.section_path) {
     lines.push(`  Section: ${result.section_path}`);
@@ -41117,10 +41125,10 @@ import { existsSync as existsSync6 } from "fs";
 import { parse as parse3 } from "path";
 
 // src/tools/confirm.ts
-import { createHash as createHash3 } from "crypto";
+import { createHash as createHash4 } from "crypto";
 var DECLINED = "Cancelled: not confirmed (the user declined or dismissed the dialog, or this session cannot show one, as in claude -p: run it from an interactive session). Nothing was changed.";
 function confirmKey(question) {
-  return `confirm-${createHash3("sha256").update(question).digest("hex").slice(0, 16)}`;
+  return `confirm-${createHash4("sha256").update(question).digest("hex").slice(0, 16)}`;
 }
 var ConfirmationNeeded = class extends Error {
   constructor(question) {
@@ -41467,18 +41475,15 @@ function runVacuum() {
 }
 
 // src/tools/docs.ts
-import { existsSync as existsSync8, statSync as statSync6, readFileSync as readFileSync5, writeFileSync } from "fs";
-import { resolve as resolve3, relative as relative4 } from "path";
-import { createHash as createHash5 } from "crypto";
+import { existsSync as existsSync8, mkdirSync as mkdirSync2, statSync as statSync7, readFileSync as readFileSync5, writeFileSync } from "fs";
+import { dirname as dirname3, resolve as resolve3, relative as relative4 } from "path";
 
 // src/docs/indexer.ts
-import { statSync as statSync5, readdirSync as readdirSync3, readFileSync as readFileSync4 } from "fs";
-import { join as join5, relative as relative3, resolve as resolve2 } from "path";
-import { createHash as createHash4 } from "crypto";
+import { statSync as statSync6 } from "fs";
 
 // src/docs/chunker.ts
-import { readFileSync as readFileSync3 } from "fs";
-import { extname } from "path";
+import { readFileSync as readFileSync4 } from "fs";
+import { basename as basename2, extname } from "path";
 var CATEGORY_MAP = {
   // doc
   ".md": "doc",
@@ -41531,11 +41536,8 @@ var CATEGORY_MAP = {
   ".editorconfig": "config"
 };
 function detectCategory(filePath) {
-  const ext = extname(filePath).toLowerCase();
+  const ext = (extname(filePath) || basename2(filePath)).toLowerCase();
   return CATEGORY_MAP[ext] ?? null;
-}
-function isSupportedExtension(filePath) {
-  return detectCategory(filePath) !== null;
 }
 function blockChunks(lines, first, base, location) {
   const last = first + lines.length - 1;
@@ -41675,7 +41677,7 @@ function chunkFile(filePath, relativePath, category) {
   if (!resolvedCategory) {
     return { chunks: [], sections: [] };
   }
-  const content = readFileSync3(filePath, "utf-8");
+  const content = readFileSync4(filePath, "utf-8");
   const lines = content.split("\n");
   switch (resolvedCategory) {
     case "doc":
@@ -41689,8 +41691,9 @@ function chunkFile(filePath, relativePath, category) {
   }
 }
 
-// src/docs/indexer.ts
-var EMBED_BATCH_SIZE2 = 32;
+// src/docs/files.ts
+import { readdirSync as readdirSync3, statSync as statSync5 } from "fs";
+import { extname as extname2, join as join5, relative as relative3, resolve as resolve2 } from "path";
 var MAX_FILE_SIZE = 10 * 1024 * 1024;
 var SKIP_DIRS = /* @__PURE__ */ new Set([
   "node_modules",
@@ -41722,32 +41725,78 @@ var SKIP_FILES = /* @__PURE__ */ new Set([
   "yarn.lock",
   "pnpm-lock.yaml"
 ]);
-function listFilesRecursive(dirPath, pattern, recursive2) {
-  const results = [];
+function resolveSourceFiles(projectRoot) {
+  return [...scanSources(projectRoot, getDocSources(projectRoot)).files.values()];
+}
+function describeSourceFiles(projectRoot, source) {
+  const scan = scanSources(projectRoot, source ? [source] : getDocSources(projectRoot));
+  for (const [path, file2] of scan.files) {
+    let size;
+    try {
+      ({ size } = statSync5(file2.absolutePath));
+    } catch {
+      continue;
+    }
+    if (size <= MAX_FILE_SIZE) continue;
+    scan.files.delete(path);
+    scan.leftOut.set(path, { path, reason: "too large" });
+  }
+  for (const { path } of getDocSources(projectRoot)) {
+    if (scan.leftOut.get(path)?.reason !== "too large") scan.leftOut.delete(path);
+  }
+  return { files: [...scan.files.values()], leftOut: [...scan.leftOut.values()].filter((l) => !scan.files.has(l.path)) };
+}
+function scanSources(projectRoot, sources) {
+  const scan = { files: /* @__PURE__ */ new Map(), leftOut: /* @__PURE__ */ new Map() };
+  for (const source of sources) {
+    const absolutePath = resolve2(projectRoot, source.path);
+    if (source.type === "directory") {
+      scanFolder(projectRoot, absolutePath, source, scan);
+      continue;
+    }
+    const category = source.category ?? detectCategory(absolutePath);
+    const relativePath = projectPath(projectRoot, absolutePath);
+    if (category) scan.files.set(relativePath, { absolutePath, relativePath, category });
+  }
+  return scan;
+}
+function projectPath(projectRoot, absolutePath) {
+  return relative3(projectRoot, absolutePath).replace(/\\/g, "/");
+}
+function scanFolder(projectRoot, folder, source, scan) {
+  const leaveOut = (absolutePath, reason) => {
+    const path = projectPath(projectRoot, absolutePath);
+    scan.leftOut.set(path, { path, reason });
+  };
   let entries;
   try {
-    entries = readdirSync3(dirPath, { withFileTypes: true });
+    entries = readdirSync3(folder, { withFileTypes: true });
   } catch {
-    return results;
+    leaveOut(folder, "unreadable");
+    return;
   }
   for (const entry of entries) {
-    const fullPath = join5(dirPath, entry.name);
+    const absolutePath = join5(folder, entry.name);
     if (entry.isDirectory()) {
-      if (!recursive2) continue;
-      if (SKIP_DIRS.has(entry.name)) continue;
-      if (entry.name.startsWith(".") && !VISIBLE_DOT_DIRS.has(entry.name)) continue;
-      results.push(...listFilesRecursive(fullPath, pattern, recursive2));
-    } else if (entry.isFile()) {
-      if (SKIP_FILES.has(entry.name)) continue;
-      if (pattern) {
-        if (!matchSimplePattern(entry.name, pattern)) continue;
-      }
-      if (isSupportedExtension(entry.name)) {
-        results.push(fullPath);
-      }
+      if (source.recursive === 0) continue;
+      if (SKIP_DIRS.has(entry.name)) leaveOut(absolutePath, "folder");
+      else if (entry.name.startsWith(".") && !VISIBLE_DOT_DIRS.has(entry.name)) leaveOut(absolutePath, "hidden folder");
+      else scanFolder(projectRoot, absolutePath, source, scan);
+      continue;
+    }
+    if (source.pattern && !matchSimplePattern(entry.name, source.pattern)) continue;
+    if (!entry.isFile()) {
+      if (entry.isSymbolicLink()) leaveOut(absolutePath, "link");
+      continue;
+    }
+    const detected = detectCategory(entry.name);
+    if (SKIP_FILES.has(entry.name)) leaveOut(absolutePath, "lock file");
+    else if (!detected) leaveOut(absolutePath, "type");
+    else {
+      const relativePath = projectPath(projectRoot, absolutePath);
+      if (!scan.files.has(relativePath)) scan.files.set(relativePath, { absolutePath, relativePath, category: source.category ?? detected });
     }
   }
-  return results;
 }
 function matchSimplePattern(filename, pattern) {
   const braceMatch = pattern.match(/^\*\.\{(.+)\}$/);
@@ -41756,44 +41805,51 @@ function matchSimplePattern(filename, pattern) {
     return extensions.some((ext) => filename.endsWith(ext));
   }
   const starMatch = pattern.match(/^\*(\..+)$/);
-  if (starMatch) {
-    return filename.endsWith(starMatch[1]);
-  }
+  if (starMatch) return filename.endsWith(starMatch[1]);
   return filename === pattern;
 }
-function resolveSourceFiles(projectRoot) {
-  const sources = getDocSources(projectRoot);
-  const fileSet = /* @__PURE__ */ new Map();
-  for (const source of sources) {
-    const absoluteSource = resolve2(projectRoot, source.path);
-    if (source.type === "file") {
-      if (!isSupportedExtension(absoluteSource)) continue;
-      const cat = source.category || detectCategory(absoluteSource);
-      if (!cat) continue;
-      const rel = relative3(projectRoot, absoluteSource).replace(/\\/g, "/");
-      fileSet.set(rel, { absolutePath: absoluteSource, relativePath: rel, category: cat });
-    } else {
-      const files = listFilesRecursive(absoluteSource, source.pattern, source.recursive !== 0);
-      for (const filePath of files) {
-        const cat = source.category || detectCategory(filePath);
-        if (!cat) continue;
-        const rel = relative3(projectRoot, filePath).replace(/\\/g, "/");
-        if (!fileSet.has(rel)) {
-          fileSet.set(rel, { absolutePath: filePath, relativePath: rel, category: cat });
-        }
-      }
-    }
+var REASONS = {
+  folder: "folders of dependencies, builds or tools",
+  "hidden folder": "hidden folders",
+  link: "links, not followed",
+  unreadable: "folders that cannot be read",
+  "lock file": "lock files",
+  type: "file types not supported",
+  "too large": `files over ${MAX_FILE_SIZE / 1024 / 1024} MB`
+};
+function formatLeftOut(leftOut, { paths }) {
+  if (leftOut.length === 0) return [];
+  const lines = ["Left out of the index:"];
+  for (const reason of Object.keys(REASONS)) {
+    const items = leftOut.filter((l) => l.reason === reason).map((l) => l.path);
+    if (items.length === 0) continue;
+    lines.push(`  ${REASONS[reason]} (${items.length}): ${paths ? items.join(", ") : countNames(items, reason)}`);
   }
-  return [...fileSet.values()];
+  const folder = leftOut.find((l) => l.reason === "folder" || l.reason === "hidden folder" || l.reason === "link");
+  const file2 = leftOut.find((l) => l.reason === "type" || l.reason === "lock file");
+  if (folder) lines.push(`  To index such a folder anyway, add it by its own path: action="add" path="${folder.path}"`);
+  if (file2) lines.push(`  To index such a file anyway, add it with a category: action="add" path="${file2.path}" category="doc"`);
+  if (!paths) lines.push('  action="list" gives every path.');
+  return lines;
 }
+function countNames(paths, reason) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const path of paths) {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const key = reason === "type" ? extname2(name) || name : name || ".";
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([name, n]) => n > 1 ? `${name} (${n})` : name).join(", ");
+}
+
+// src/docs/indexer.ts
+var EMBED_BATCH_SIZE2 = 32;
 var buildDocsIndex = serialized(runBuildDocsIndex);
-function saveSnapshot(projectRoot, absolutePath, relativePath, size) {
+function keepVersion(projectRoot, absolutePath, relativePath) {
   try {
-    const content = readFileSync4(absolutePath, "utf-8");
-    const contentHash = createHash4("sha256").update(content).digest("hex");
-    insertSnapshot(projectRoot, relativePath, content, contentHash, size);
+    saveVersion(projectRoot, absolutePath, relativePath);
   } catch (err) {
-    logger.error(`Snapshot error for ${relativePath}:`, err);
+    logger.error(`Version of ${relativePath} not saved:`, err);
   }
 }
 async function runBuildDocsIndex(projectRoot, provider, options = {}) {
@@ -41809,7 +41865,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   const files = resolveSourceFiles(projectRoot);
   const totalFiles = files.length;
   onProgress?.({ phase: "Scanning sources", current: 0, total: totalFiles });
-  const versioned = new Set(getVersionedFiles(projectRoot).map((f) => f.file_path));
+  const versioned = filesWithUsableVersion(projectRoot);
   let totalChunks = 0;
   let totalEmbedded = 0;
   let filesProcessed = 0;
@@ -41825,7 +41881,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       detail: relativePath
     });
     try {
-      const stat = statSync5(absolutePath);
+      const stat = statSync6(absolutePath);
       if (stat.size > MAX_FILE_SIZE) {
         skipped++;
         continue;
@@ -41834,12 +41890,12 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       if (!rebuild) {
         const indexState = getDocIndexState(projectRoot, relativePath);
         if (indexState && indexState.file_size === stat.size && indexState.file_mtime === fileMtime) {
-          if (!versioned.has(relativePath)) saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
+          if (!versioned.has(relativePath)) keepVersion(projectRoot, absolutePath, relativePath);
           skipped++;
           continue;
         }
       }
-      saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
+      keepVersion(projectRoot, absolutePath, relativePath);
       clearDocFile(projectRoot, relativePath);
       const { chunks, sections } = chunkFile(absolutePath, relativePath, category);
       if (chunks.length === 0) {
@@ -41879,13 +41935,12 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
     if (removedFiles > 0) logger.info(`Removed ${removedFiles} long deleted file(s) from the index`);
   }
   try {
-    const limit = workDaysAgo(projectRoot, SNAPSHOT_WORK_DAYS);
-    const cleaned = limit === null ? 0 : deleteSnapshotsReplacedBefore(projectRoot, limit);
-    if (cleaned > 0) {
-      logger.info(`Cleaned up ${cleaned} old snapshot(s)`);
-    }
-  } catch (cleanErr) {
-    logger.error("Snapshot cleanup error:", cleanErr);
+    const followed = new Set(files.map((f) => f.relativePath));
+    const stateOf = fileStateLookup(projectRoot);
+    const dropped = dropOldVersions(projectRoot, (path) => followed.has(path) || stateOf(path) === "unreachable");
+    if (dropped > 0) logger.info(`Dropped ${dropped} old version(s)`);
+  } catch (err) {
+    logger.error("Old versions not dropped:", err);
   }
   logger.info(
     `Docs indexing complete: ${totalChunks} chunks, ${totalEmbedded} embedded, ${filesProcessed} files, ${skipped} skipped`
@@ -42069,7 +42124,7 @@ async function handleAdd(projectRoot, params) {
   if (!existsSync8(absolutePath)) {
     return `Error: Path "${params.path}" does not exist (resolved to ${absolutePath}).`;
   }
-  const stat = statSync6(absolutePath);
+  const stat = statSync7(absolutePath);
   const type = stat.isDirectory() ? "directory" : "file";
   if (type === "file" && !params.category) {
     const detected = detectCategory(absolutePath);
@@ -42085,10 +42140,7 @@ async function handleAdd(projectRoot, params) {
       params.pattern,
       params.category
     );
-    const files = resolveSourceFiles(projectRoot);
-    const fromThis = files.filter(
-      (f) => type === "file" ? f.relativePath === relativePath : f.relativePath.startsWith(relativePath + "/")
-    );
+    const { files, leftOut } = describeSourceFiles(projectRoot, source);
     const lines = [
       `Added ${type} source: ${relativePath}`,
       `  Source ID: ${source.source_id}`
@@ -42103,14 +42155,15 @@ async function handleAdd(projectRoot, params) {
     }
     if (type === "directory") {
       const catCounts = /* @__PURE__ */ new Map();
-      for (const f of fromThis) {
+      for (const f of files) {
         catCounts.set(f.category, (catCounts.get(f.category) || 0) + 1);
       }
-      lines.push(`  Files found: ${fromThis.length}`);
+      lines.push(`  Files found: ${files.length}`);
       for (const [cat, count] of catCounts) {
         lines.push(`    ${cat}: ${count}`);
       }
     }
+    lines.push(...formatLeftOut(leftOut, { paths: false }).map((l) => `  ${l}`));
     lines.push("");
     lines.push('Run souvenir_docs action="build" to index the new content.');
     return lines.join("\n");
@@ -42158,7 +42211,7 @@ async function handleList(projectRoot) {
     lines.push(`  ${s.source_id}. [${s.type}] ${s.path}${catLabel}${patternLabel}`);
     lines.push(`     Added: ${s.added_at.slice(0, 19)}`);
   }
-  const files = resolveSourceFiles(projectRoot);
+  const { files, leftOut } = describeSourceFiles(projectRoot);
   lines.push("");
   lines.push(`Total files resolved: ${files.length}`);
   const catCounts = /* @__PURE__ */ new Map();
@@ -42168,6 +42221,7 @@ async function handleList(projectRoot) {
   for (const [cat, count] of catCounts) {
     lines.push(`  ${cat}: ${count}`);
   }
+  if (leftOut.length > 0) lines.push("", ...formatLeftOut(leftOut, { paths: true }));
   return lines.join("\n");
 }
 async function handleStatus(projectRoot) {
@@ -42205,16 +42259,16 @@ async function handleStatus(projectRoot) {
   } else {
     lines.push("\n  No sources configured.");
   }
-  const snapStats = getSnapshotStats(projectRoot);
-  if (snapStats.totalSnapshots > 0) {
-    const snapSizeKb = (snapStats.totalSizeBytes / 1024).toFixed(1);
+  const kept = getVersionStats(projectRoot);
+  if (kept.versions > 0) {
     lines.push(`
-  Snapshots: ${snapStats.totalSnapshots} versions across ${snapStats.totalFiles} file(s) (${snapSizeKb} KB)`);
+  Versions kept: ${kept.versions}, of ${kept.files} file(s) (${(kept.bytes / 1024).toFixed(1)} KB)`);
   }
+  const { files: toIndex, leftOut } = describeSourceFiles(projectRoot);
   let pendingCount = 0;
-  for (const f of resolveSourceFiles(projectRoot)) {
+  for (const f of toIndex) {
     try {
-      const stat = statSync6(f.absolutePath);
+      const stat = statSync7(f.absolutePath);
       const indexState = getDocIndexState(projectRoot, f.relativePath);
       if (!indexState || indexState.file_size !== stat.size || indexState.file_mtime !== stat.mtime.toISOString()) {
         pendingCount++;
@@ -42226,6 +42280,7 @@ async function handleStatus(projectRoot) {
     lines.push(`
   Pending: ${pendingCount} file(s) need (re-)indexing. Run souvenir_docs action="build".`);
   }
+  if (leftOut.length > 0) lines.push("", ...formatLeftOut(leftOut, { paths: false }).map((l) => `  ${l}`));
   return lines.join("\n");
 }
 async function handleBuild(projectRoot, config2, rebuild, confirm2) {
@@ -42304,14 +42359,15 @@ async function handleSections(projectRoot, params) {
   lines.push("Use the Read tool with file_path and offset/limit to navigate to a specific section.");
   return lines.join("\n");
 }
+var DAMAGED_NOTE = "[cannot be restored: an older souvenir saved this file, not in UTF-8, with unreadable characters replaced]";
 async function handleHistory(projectRoot, params) {
   if (!docsDbExists(projectRoot)) {
     return "No docs database found. Index files first to start capturing versions.";
   }
   if (params.path) {
     const relativePath = relative4(projectRoot, resolve3(projectRoot, params.path)).replace(/\\/g, "/");
-    const snapshots = getSnapshotsForFile(projectRoot, relativePath);
-    if (snapshots.length === 0) {
+    const snapshots = getFileVersions(projectRoot, relativePath);
+    if (!snapshots.some((v) => !v.damaged)) {
       const passages = getFilePassages(projectRoot, relativePath);
       if (passages.length > 0 && fileStateLookup(projectRoot)(relativePath) === "deleted") {
         return [
@@ -42320,6 +42376,8 @@ async function handleHistory(projectRoot, params) {
 ${p.content_text}`)
         ].join("\n\n");
       }
+    }
+    if (snapshots.length === 0) {
       return `No version history for "${relativePath}". Only files added to the index have versions, saved when they are indexed (action="build", or in the background).`;
     }
     const lines2 = [`Version history for ${relativePath} (${snapshots.length} version(s)):
@@ -42327,7 +42385,7 @@ ${p.content_text}`)
     for (const s of snapshots) {
       const sizeKb = (s.file_size / 1024).toFixed(1);
       const hashShort = s.content_hash.slice(0, 8);
-      lines2.push(`  #${s.snapshot_id}  ${s.created_at.slice(0, 19)}  ${sizeKb} KB  [${hashShort}]`);
+      lines2.push(`  #${s.snapshot_id}  ${s.created_at.slice(0, 19)}  ${sizeKb} KB  [${hashShort}]${s.damaged ? `  ${DAMAGED_NOTE}` : ""}`);
     }
     lines2.push("");
     lines2.push('Use souvenir_docs action="diff" path="..." snapshot_id=N to compare a version to the current file.');
@@ -42342,7 +42400,7 @@ ${p.content_text}`)
 `];
   for (const f of versionedFiles) {
     const latestShort = f.latest.slice(0, 19);
-    lines.push(`  ${f.file_path}  (${f.snapshot_count} version(s), latest: ${latestShort})`);
+    lines.push(`  ${f.file_path}  (${f.versions} version(s), latest: ${latestShort})`);
   }
   lines.push("");
   lines.push('Use souvenir_docs action="history" path="<file>" to see all versions of a specific file.');
@@ -42357,44 +42415,29 @@ async function handleFileDiff(projectRoot, params) {
   }
   const relativePath = relative4(projectRoot, resolve3(projectRoot, params.path)).replace(/\\/g, "/");
   const absolutePath = resolve3(projectRoot, params.path);
-  let snapshotContent;
-  let snapshotLabel;
-  if (params.snapshot_id) {
-    const snapshot = getSnapshotContent(projectRoot, params.snapshot_id);
-    if (!snapshot) {
-      return `Error: Snapshot ID ${params.snapshot_id} not found.`;
-    }
-    if (snapshot.file_path !== relativePath) {
-      return `Error: Snapshot #${params.snapshot_id} belongs to "${snapshot.file_path}", not "${relativePath}".`;
-    }
-    snapshotContent = snapshot.content;
-    snapshotLabel = `${relativePath} (snapshot #${params.snapshot_id}, ${snapshot.created_at.slice(0, 19)})`;
-  } else {
-    const snapshots = getSnapshotsForFile(projectRoot, relativePath, 1);
-    if (snapshots.length === 0) {
-      return `No snapshots found for "${relativePath}". The file must be indexed and modified to have versions.`;
-    }
-    const latest = getSnapshotContent(projectRoot, snapshots[0].snapshot_id);
-    if (!latest) {
-      return "Error: Could not retrieve latest snapshot content.";
-    }
-    snapshotContent = latest.content;
-    snapshotLabel = `${relativePath} (snapshot #${latest.snapshot_id}, ${latest.created_at.slice(0, 19)})`;
-  }
+  const id = params.snapshot_id ?? getFileVersions(projectRoot, relativePath, 1)[0]?.snapshot_id;
+  if (id === void 0) return `No snapshots found for "${relativePath}". Only files added to the index have versions.`;
+  const version2 = getVersion(projectRoot, id);
+  if (!version2) return `Error: Snapshot ID ${id} not found.`;
+  if (version2.file_path !== relativePath) return `Error: Snapshot #${id} belongs to "${version2.file_path}", not "${relativePath}".`;
   if (!existsSync8(absolutePath)) {
     return `File "${relativePath}" no longer exists on disk. Use "restore" to recover it from a snapshot.`;
   }
-  let currentContent;
+  let current;
   try {
-    currentContent = readFileSync5(absolutePath, "utf-8");
+    current = readFileSync5(absolutePath);
   } catch (err) {
     return `Error reading current file: ${err instanceof Error ? err.message : String(err)}`;
   }
-  const diff = computeDiff(snapshotContent, currentContent);
-  if (diff.hunks.length === 0) {
-    return `No differences between snapshot and current file "${relativePath}".`;
-  }
-  return formatUnifiedDiff(diff, snapshotLabel, `${relativePath} (current)`);
+  if (current.equals(version2.bytes)) return `No differences between snapshot and current file "${relativePath}".`;
+  const [before, after] = [version2.bytes, current].map((b) => b.toString("utf-8"));
+  const note = version2.damaged ? `Snapshot #${id} ${DAMAGED_NOTE}
+
+` : [before, after].some((text2) => text2.includes("\uFFFD")) ? "Note: this file is not in UTF-8. Characters shown as \uFFFD are intact in the snapshot and in the file; a difference between two of them does not show.\n\n" : "";
+  const diff = computeDiff(before, after);
+  if (diff.hunks.length === 0) return `${note}The snapshot and the current file "${relativePath}" differ, only by characters that cannot be shown.`;
+  const label = `${relativePath} (snapshot #${id}, ${version2.created_at.slice(0, 19)})`;
+  return note + formatUnifiedDiff(diff, label, `${relativePath} (current)`);
 }
 async function handleRestore(projectRoot, params, confirm2) {
   if (!params.path) {
@@ -42408,12 +42451,15 @@ async function handleRestore(projectRoot, params, confirm2) {
   }
   const relativePath = relative4(projectRoot, resolve3(projectRoot, params.path)).replace(/\\/g, "/");
   const absolutePath = resolve3(projectRoot, params.path);
-  const snapshot = getSnapshotContent(projectRoot, params.snapshot_id);
+  const snapshot = getVersion(projectRoot, params.snapshot_id);
   if (!snapshot) {
     return `Error: Snapshot ID ${params.snapshot_id} not found.`;
   }
   if (snapshot.file_path !== relativePath) {
     return `Error: Snapshot #${params.snapshot_id} belongs to "${snapshot.file_path}", not "${relativePath}".`;
+  }
+  if (snapshot.damaged) {
+    return `Error: not restored, nothing was changed. Snapshot #${params.snapshot_id} ${DAMAGED_NOTE}. ${existsSync8(absolutePath) ? 'What is left of its text: action="diff".' : 'What is left of its text: action="history", when no other version can be restored.'}`;
   }
   if (!confirm2(
     `souvenir: overwrite "${relativePath}" with snapshot #${params.snapshot_id} (${snapshot.created_at.slice(0, 19)})? The current file is saved as a snapshot first, so this can be undone.`
@@ -42423,23 +42469,15 @@ async function handleRestore(projectRoot, params, confirm2) {
   let backupSnapshotCreated = null;
   if (existsSync8(absolutePath)) {
     try {
-      const currentContent = readFileSync5(absolutePath, "utf-8");
-      const currentHash = createHash5("sha256").update(currentContent).digest("hex");
-      const currentStat = statSync6(absolutePath);
-      backupSnapshotCreated = insertSnapshot(
-        projectRoot,
-        relativePath,
-        currentContent,
-        currentHash,
-        currentStat.size
-      );
+      backupSnapshotCreated = saveVersion(projectRoot, absolutePath, relativePath);
     } catch (err) {
       logger.error(`Failed to create backup snapshot for ${relativePath}:`, err);
       return `Error: not restored. The current "${relativePath}" could not be saved first (${err instanceof Error ? err.message : String(err)}): overwriting it would lose its unsaved changes.`;
     }
   }
   try {
-    writeFileSync(absolutePath, snapshot.content, "utf-8");
+    mkdirSync2(dirname3(absolutePath), { recursive: true });
+    writeFileSync(absolutePath, snapshot.bytes);
   } catch (err) {
     return `Error writing file: ${err instanceof Error ? err.message : String(err)}`;
   }
@@ -42471,8 +42509,8 @@ async function handleVacuum(projectRoot) {
 }
 
 // src/tools/tree.ts
-import { readdirSync as readdirSync4, statSync as statSync7 } from "fs";
-import { join as join6, resolve as resolve4, extname as extname2 } from "path";
+import { readdirSync as readdirSync4, statSync as statSync8 } from "fs";
+import { join as join6, resolve as resolve4, extname as extname3 } from "path";
 import { createReadStream } from "fs";
 import { createInterface } from "readline";
 var SKIP_DIRS2 = /* @__PURE__ */ new Set([
@@ -42675,7 +42713,7 @@ function walkTree(dir, currentDepth, opts, parentPrefixes) {
               childFiles++;
               if (opts.pattern && matchPattern(peek.name, opts.pattern)) {
                 matchingFiles++;
-                if (!matchExt) matchExt = extname2(peek.name).toLowerCase() || null;
+                if (!matchExt) matchExt = extname3(peek.name).toLowerCase() || null;
               }
             }
           }
@@ -42687,10 +42725,10 @@ function walkTree(dir, currentDepth, opts, parentPrefixes) {
     } else {
       fileCount += 1;
       const entry = { name: item.name, isDir: false, fullPath, prefixParts };
-      entry.ext = extname2(item.name).toLowerCase() || "(no ext)";
+      entry.ext = extname3(item.name).toLowerCase() || "(no ext)";
       if (opts.showModified) {
         try {
-          entry.mtimeMs = statSync7(fullPath).mtimeMs;
+          entry.mtimeMs = statSync8(fullPath).mtimeMs;
         } catch {
         }
       }
@@ -43258,7 +43296,9 @@ server.registerTool(
   {
     description: `This tool powers souvenir_search source="code"/"docs"/"config"/"project". Without it, semantic code search has nothing to search through. Add project files here so you can then ask conceptual questions via souvenir_search ("where is auth checked?", "find deprecated patterns", "how does error handling work?") that Grep cannot answer.
 
-The added files are also versioned: while Claude Code works, they are snapshotted at most every ~30 s. The last version is always kept, a replaced one for 3 more days of work in the project (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
+An added folder is followed: new files and subfolders are indexed by themselves. Left out of it: dependency, build and hidden folders (node_modules, dist, build, out, addons...), links, lock files, unsupported types, files over 10 MB; "add", "list" and "status" say which. To index such a folder anyway, "add" it by its own path, even if its parent is added.
+
+A few versions of the added files are also kept in the background, taken at most every ~30 s while Claude Code works: the 5 latest, and up to 5 older ones about an hour apart (files never added have no snapshots; "list" shows what is tracked). After a destructive action (bad checkout, accidental delete, broken refactor): "history", then "diff" the chosen snapshot against the current file to see what restoring would erase, then "restore" (it saves the current state as a snapshot first, so it can be undone).
 
 Setup (once per project): "add" path="src" \u2192 "add" path="docs" \u2192 "build". After that, background indexing keeps everything up to date.
 

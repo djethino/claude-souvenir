@@ -1,27 +1,21 @@
-import { statSync, readdirSync, readFileSync } from 'fs';
-import { join, relative, resolve } from 'path';
-import { createHash } from 'crypto';
+import { statSync } from 'fs';
 import { logger } from '../utils/logger.js';
 import { serialized } from '../utils/serial.js';
-import { chunkFile, detectCategory, isSupportedExtension } from './chunker.js';
+import { chunkFile } from './chunker.js';
 import type { EmbeddingProvider } from '../embedding/provider.js';
-import type { DocCategory } from './store.js';
 import {
-  getDocSources,
   getDocIndexState,
   setDocIndexState,
   insertDocChunks,
   insertDocSections,
   clearDocFile,
   prepareDocsVectorIndex,
-  insertSnapshot,
-  deleteSnapshotsReplacedBefore,
-  getVersionedFiles,
 } from './store.js';
-import { SNAPSHOT_WORK_DAYS, removeLongDeletedFiles, workDaysAgo } from './missing.js';
+import { MAX_FILE_SIZE, resolveSourceFiles } from './files.js';
+import { fileStateLookup, removeLongDeletedFiles } from './missing.js';
+import { dropOldVersions, filesWithUsableVersion, saveVersion } from './versions.js';
 
 const EMBED_BATCH_SIZE = 32;
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB — only skip truly abusive files (dumps, generated data)
 
 export interface DocsIndexProgress {
   phase: string;
@@ -29,132 +23,6 @@ export interface DocsIndexProgress {
   total: number;
   detail?: string;
 }
-
-// ---------------------------------------------------------------------------
-// File resolution from sources
-// ---------------------------------------------------------------------------
-
-/** Default directories/files to skip during recursive scan. */
-const SKIP_DIRS = new Set([
-  'node_modules', '.git', '.svn', '.hg', 'dist', 'build', 'out',
-  '__pycache__', '.venv', 'venv', '.claude',
-  '.godot', '.import', 'addons',
-]);
-
-/** Hidden directories (starting with .) that should still be scanned. */
-const VISIBLE_DOT_DIRS = new Set([
-  '.claude-plugin', '.github', '.vscode', '.husky',
-  '.circleci', '.devcontainer', '.docker',
-]);
-
-const SKIP_FILES = new Set([
-  'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml',
-]);
-
-/**
- * Recursively list files in a directory, respecting skip lists and optional pattern.
- */
-function listFilesRecursive(
-  dirPath: string,
-  pattern: string | null,
-  recursive: boolean,
-): string[] {
-  const results: string[] = [];
-
-  let entries;
-  try {
-    entries = readdirSync(dirPath, { withFileTypes: true });
-  } catch {
-    return results;
-  }
-
-  for (const entry of entries) {
-    const fullPath = join(dirPath, entry.name);
-
-    if (entry.isDirectory()) {
-      if (!recursive) continue;
-      if (SKIP_DIRS.has(entry.name)) continue;
-      if (entry.name.startsWith('.') && !VISIBLE_DOT_DIRS.has(entry.name)) continue;
-      results.push(...listFilesRecursive(fullPath, pattern, recursive));
-    } else if (entry.isFile()) {
-      if (SKIP_FILES.has(entry.name)) continue;
-
-      // Pattern matching: simple glob like "*.md" or "*.{ts,js}"
-      if (pattern) {
-        if (!matchSimplePattern(entry.name, pattern)) continue;
-      }
-
-      // Only include files with supported extensions
-      if (isSupportedExtension(entry.name)) {
-        results.push(fullPath);
-      }
-    }
-  }
-
-  return results;
-}
-
-/**
- * Simple pattern matching: supports "*.ext" and "*.{ext1,ext2}" patterns.
- */
-function matchSimplePattern(filename: string, pattern: string): boolean {
-  // Handle *.{ext1,ext2} pattern
-  const braceMatch = pattern.match(/^\*\.\{(.+)\}$/);
-  if (braceMatch) {
-    const extensions = braceMatch[1].split(',').map((e) => `.${e.trim()}`);
-    return extensions.some((ext) => filename.endsWith(ext));
-  }
-
-  // Handle *.ext pattern
-  const starMatch = pattern.match(/^\*(\..+)$/);
-  if (starMatch) {
-    return filename.endsWith(starMatch[1]);
-  }
-
-  // Handle exact filename match
-  return filename === pattern;
-}
-
-/**
- * Resolve all files to index from configured sources.
- */
-export function resolveSourceFiles(
-  projectRoot: string,
-): Array<{ absolutePath: string; relativePath: string; category: DocCategory }> {
-  const sources = getDocSources(projectRoot);
-  const fileSet = new Map<string, { absolutePath: string; relativePath: string; category: DocCategory }>();
-
-  for (const source of sources) {
-    const absoluteSource = resolve(projectRoot, source.path);
-
-    if (source.type === 'file') {
-      if (!isSupportedExtension(absoluteSource)) continue;
-      const cat = source.category || detectCategory(absoluteSource);
-      if (!cat) continue;
-
-      const rel = relative(projectRoot, absoluteSource).replace(/\\/g, '/');
-      fileSet.set(rel, { absolutePath: absoluteSource, relativePath: rel, category: cat });
-    } else {
-      // Directory source
-      const files = listFilesRecursive(absoluteSource, source.pattern, source.recursive !== 0);
-      for (const filePath of files) {
-        const cat = source.category || detectCategory(filePath);
-        if (!cat) continue;
-
-        const rel = relative(projectRoot, filePath).replace(/\\/g, '/');
-        if (!fileSet.has(rel)) {
-          fileSet.set(rel, { absolutePath: filePath, relativePath: rel, category: cat });
-        }
-      }
-    }
-  }
-
-  return [...fileSet.values()];
-}
-
-// ---------------------------------------------------------------------------
-// Build index
-// ---------------------------------------------------------------------------
 
 /**
  * Build the docs semantic index for a project.
@@ -165,14 +33,12 @@ export function resolveSourceFiles(
  */
 export const buildDocsIndex = serialized(runBuildDocsIndex);
 
-/** Save the current content of a file as a version, unless its last version is the same. */
-function saveSnapshot(projectRoot: string, absolutePath: string, relativePath: string, size: number): void {
+/** Save a version of a file; a failure is logged and does not stop the index. */
+function keepVersion(projectRoot: string, absolutePath: string, relativePath: string): void {
   try {
-    const content = readFileSync(absolutePath, 'utf-8');
-    const contentHash = createHash('sha256').update(content).digest('hex');
-    insertSnapshot(projectRoot, relativePath, content, contentHash, size);
+    saveVersion(projectRoot, absolutePath, relativePath);
   } catch (err) {
-    logger.error(`Snapshot error for ${relativePath}:`, err);
+    logger.error(`Version of ${relativePath} not saved:`, err);
   }
 }
 
@@ -216,7 +82,7 @@ async function runBuildDocsIndex(
 
   onProgress?.({ phase: 'Scanning sources', current: 0, total: totalFiles });
 
-  const versioned = new Set(getVersionedFiles(projectRoot).map((f) => f.file_path));
+  const versioned = filesWithUsableVersion(projectRoot);
   let totalChunks = 0;
   let totalEmbedded = 0;
   let filesProcessed = 0;
@@ -251,13 +117,13 @@ async function runBuildDocsIndex(
         const indexState = getDocIndexState(projectRoot, relativePath);
         if (indexState && indexState.file_size === stat.size && indexState.file_mtime === fileMtime) {
           // Every tracked file has a version to restore, even one that has not changed for long
-          if (!versioned.has(relativePath)) saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
+          if (!versioned.has(relativePath)) keepVersion(projectRoot, absolutePath, relativePath);
           skipped++;
           continue;
         }
       }
 
-      saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
+      keepVersion(projectRoot, absolutePath, relativePath);
 
       // Clear previous data for this file (re-index)
       clearDocFile(projectRoot, relativePath);
@@ -313,13 +179,13 @@ async function runBuildDocsIndex(
   }
 
   try {
-    const limit = workDaysAgo(projectRoot, SNAPSHOT_WORK_DAYS);
-    const cleaned = limit === null ? 0 : deleteSnapshotsReplacedBefore(projectRoot, limit);
-    if (cleaned > 0) {
-      logger.info(`Cleaned up ${cleaned} old snapshot(s)`);
-    }
-  } catch (cleanErr) {
-    logger.error('Snapshot cleanup error:', cleanErr);
+    // A file can be out of the index for now: its indexing failed or was stopped, or its drive is not there
+    const followed = new Set(files.map((f) => f.relativePath));
+    const stateOf = fileStateLookup(projectRoot);
+    const dropped = dropOldVersions(projectRoot, (path) => followed.has(path) || stateOf(path) === 'unreachable');
+    if (dropped > 0) logger.info(`Dropped ${dropped} old version(s)`);
+  } catch (err) {
+    logger.error('Old versions not dropped:', err);
   }
 
   logger.info(

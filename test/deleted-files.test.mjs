@@ -124,27 +124,7 @@ test('files of a drive or folder that is not available are kept', async () => {
   rmSync(`${drive}-unplugged`, { recursive: true });
 });
 
-/** Versions of a file, newest first; as if they had been saved `days` ago. */
 const versions = () => lib.getDocsDb(root).prepare('SELECT content FROM doc_snapshots ORDER BY snapshot_id DESC').all().map((r) => r.content);
-const age = (days) => lib.getDocsDb(root).prepare('UPDATE doc_snapshots SET created_at = ?').run(new Date(Date.now() - days * DAY).toISOString());
-
-test('the last version is always kept; a replaced one, however old, for 3 full days of work', async () => {
-  write('a.md', 'good');
-  await build();
-  age(90);
-  work(...range(-20, 0));
-  await build();
-  assert.deepEqual(versions(), ['good']);
-  write('a.md', 'damaged');
-  await build(); // the good version is 90 days old, but was the current one until now
-  assert.deepEqual(versions(), ['damaged', 'good']);
-  work(1, 2, 3);
-  await build();
-  assert.deepEqual(versions(), ['damaged', 'good']);
-  work(4);
-  await build();
-  assert.deepEqual(versions(), ['damaged']);
-});
 
 test('a tracked file without a version gets one, unchanged; a deleted one keeps its last until it leaves the index', async () => {
   write('a.md', 'walrus');

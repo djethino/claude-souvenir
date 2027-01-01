@@ -1,6 +1,5 @@
-import { existsSync, statSync, readFileSync, writeFileSync } from 'fs';
-import { resolve, relative } from 'path';
-import { createHash } from 'crypto';
+import { existsSync, mkdirSync, statSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, resolve, relative } from 'path';
 import { getConfig } from '../config.js';
 import { getOrCreateProvider } from './helpers.js';
 import { logger } from '../utils/logger.js';
@@ -12,20 +11,16 @@ import {
   getDocsIndexStatus,
   getDocIndexState,
   clearAllDocs,
-  clearDocFile,
   docsDbExists,
   getDocsDb,
   getDocSections,
-  getSnapshotsForFile,
-  getVersionedFiles,
-  getSnapshotContent,
-  insertSnapshot,
-  getSnapshotStats,
   docsFullVacuum,
   getFilePassages,
 } from '../docs/store.js';
 import { DELETED_FILE_WORK_DAYS, fileStateLookup, indexedFilesByState } from '../docs/missing.js';
-import { buildDocsIndex, resolveSourceFiles } from '../docs/indexer.js';
+import { buildDocsIndex } from '../docs/indexer.js';
+import { describeSourceFiles, formatLeftOut } from '../docs/files.js';
+import { getFileVersions, getVersion, getVersionedFiles, getVersionStats, saveVersion } from '../docs/versions.js';
 import { detectCategory } from '../docs/chunker.js';
 import { computeDiff, formatUnifiedDiff } from '../docs/diff.js';
 import { DECLINED, type Confirm } from './confirm.js';
@@ -110,13 +105,7 @@ async function handleAdd(
       params.category,
     );
 
-    // Show what would be indexed
-    const files = resolveSourceFiles(projectRoot);
-    const fromThis = files.filter((f) =>
-      type === 'file'
-        ? f.relativePath === relativePath
-        : f.relativePath.startsWith(relativePath + '/'),
-    );
+    const { files, leftOut } = describeSourceFiles(projectRoot, source);
 
     const lines = [
       `Added ${type} source: ${relativePath}`,
@@ -134,14 +123,15 @@ async function handleAdd(
 
     if (type === 'directory') {
       const catCounts = new Map<string, number>();
-      for (const f of fromThis) {
+      for (const f of files) {
         catCounts.set(f.category, (catCounts.get(f.category) || 0) + 1);
       }
-      lines.push(`  Files found: ${fromThis.length}`);
+      lines.push(`  Files found: ${files.length}`);
       for (const [cat, count] of catCounts) {
         lines.push(`    ${cat}: ${count}`);
       }
     }
+    lines.push(...formatLeftOut(leftOut, { paths: false }).map((l) => `  ${l}`));
 
     lines.push('');
     lines.push('Run souvenir_docs action="build" to index the new content.');
@@ -214,7 +204,7 @@ async function handleList(projectRoot: string): Promise<string> {
   }
 
   // Show resolved file count
-  const files = resolveSourceFiles(projectRoot);
+  const { files, leftOut } = describeSourceFiles(projectRoot);
   lines.push('');
   lines.push(`Total files resolved: ${files.length}`);
   const catCounts = new Map<string, number>();
@@ -224,6 +214,7 @@ async function handleList(projectRoot: string): Promise<string> {
   for (const [cat, count] of catCounts) {
     lines.push(`  ${cat}: ${count}`);
   }
+  if (leftOut.length > 0) lines.push('', ...formatLeftOut(leftOut, { paths: true }));
 
   return lines.join('\n');
 }
@@ -271,16 +262,15 @@ async function handleStatus(projectRoot: string): Promise<string> {
     lines.push('\n  No sources configured.');
   }
 
-  // Snapshot stats
-  const snapStats = getSnapshotStats(projectRoot);
-  if (snapStats.totalSnapshots > 0) {
-    const snapSizeKb = (snapStats.totalSizeBytes / 1024).toFixed(1);
-    lines.push(`\n  Snapshots: ${snapStats.totalSnapshots} versions across ${snapStats.totalFiles} file(s) (${snapSizeKb} KB)`);
+  const kept = getVersionStats(projectRoot);
+  if (kept.versions > 0) {
+    lines.push(`\n  Versions kept: ${kept.versions}, of ${kept.files} file(s) (${(kept.bytes / 1024).toFixed(1)} KB)`);
   }
 
   // Check for pending changes
+  const { files: toIndex, leftOut } = describeSourceFiles(projectRoot);
   let pendingCount = 0;
-  for (const f of resolveSourceFiles(projectRoot)) {
+  for (const f of toIndex) {
     try {
       const stat = statSync(f.absolutePath);
       const indexState = getDocIndexState(projectRoot, f.relativePath);
@@ -293,6 +283,7 @@ async function handleStatus(projectRoot: string): Promise<string> {
   if (pendingCount > 0) {
     lines.push(`\n  Pending: ${pendingCount} file(s) need (re-)indexing. Run souvenir_docs action="build".`);
   }
+  if (leftOut.length > 0) lines.push('', ...formatLeftOut(leftOut, { paths: false }).map((l) => `  ${l}`));
 
   return lines.join('\n');
 }
@@ -420,6 +411,9 @@ async function handleSections(
 // History (file version history)
 // ---------------------------------------------------------------------------
 
+/** A version saved by souvenir 0.7, whose original bytes are lost. */
+const DAMAGED_NOTE = '[cannot be restored: an older souvenir saved this file, not in UTF-8, with unreadable characters replaced]';
+
 async function handleHistory(
   projectRoot: string,
   params: { path?: string },
@@ -431,9 +425,9 @@ async function handleHistory(
   if (params.path) {
     // Show snapshots for a specific file
     const relativePath = relative(projectRoot, resolve(projectRoot, params.path)).replace(/\\/g, '/');
-    const snapshots = getSnapshotsForFile(projectRoot, relativePath);
+    const snapshots = getFileVersions(projectRoot, relativePath);
 
-    if (snapshots.length === 0) {
+    if (!snapshots.some((v) => !v.damaged)) {
       const passages = getFilePassages(projectRoot, relativePath);
       if (passages.length > 0 && fileStateLookup(projectRoot)(relativePath) === 'deleted') {
         // All that is left of the file: given whole, to write it again
@@ -442,6 +436,8 @@ async function handleHistory(
           ...passages.map((p) => `--- Lines ${p.start_line}-${p.end_line} ---\n${p.content_text}`),
         ].join('\n\n');
       }
+    }
+    if (snapshots.length === 0) {
       return `No version history for "${relativePath}". Only files added to the index have versions, saved when they are indexed (action="build", or in the background).`;
     }
 
@@ -450,7 +446,7 @@ async function handleHistory(
     for (const s of snapshots) {
       const sizeKb = (s.file_size / 1024).toFixed(1);
       const hashShort = s.content_hash.slice(0, 8);
-      lines.push(`  #${s.snapshot_id}  ${s.created_at.slice(0, 19)}  ${sizeKb} KB  [${hashShort}]`);
+      lines.push(`  #${s.snapshot_id}  ${s.created_at.slice(0, 19)}  ${sizeKb} KB  [${hashShort}]${s.damaged ? `  ${DAMAGED_NOTE}` : ''}`);
     }
 
     lines.push('');
@@ -471,7 +467,7 @@ async function handleHistory(
 
   for (const f of versionedFiles) {
     const latestShort = f.latest.slice(0, 19);
-    lines.push(`  ${f.file_path}  (${f.snapshot_count} version(s), latest: ${latestShort})`);
+    lines.push(`  ${f.file_path}  (${f.versions} version(s), latest: ${latestShort})`);
   }
 
   lines.push('');
@@ -499,54 +495,36 @@ async function handleFileDiff(
   const relativePath = relative(projectRoot, resolve(projectRoot, params.path)).replace(/\\/g, '/');
   const absolutePath = resolve(projectRoot, params.path);
 
-  // Get the snapshot to compare
-  let snapshotContent: string;
-  let snapshotLabel: string;
-
-  if (params.snapshot_id) {
-    const snapshot = getSnapshotContent(projectRoot, params.snapshot_id);
-    if (!snapshot) {
-      return `Error: Snapshot ID ${params.snapshot_id} not found.`;
-    }
-    if (snapshot.file_path !== relativePath) {
-      return `Error: Snapshot #${params.snapshot_id} belongs to "${snapshot.file_path}", not "${relativePath}".`;
-    }
-    snapshotContent = snapshot.content;
-    snapshotLabel = `${relativePath} (snapshot #${params.snapshot_id}, ${snapshot.created_at.slice(0, 19)})`;
-  } else {
-    // Use the latest snapshot
-    const snapshots = getSnapshotsForFile(projectRoot, relativePath, 1);
-    if (snapshots.length === 0) {
-      return `No snapshots found for "${relativePath}". The file must be indexed and modified to have versions.`;
-    }
-    const latest = getSnapshotContent(projectRoot, snapshots[0].snapshot_id);
-    if (!latest) {
-      return 'Error: Could not retrieve latest snapshot content.';
-    }
-    snapshotContent = latest.content;
-    snapshotLabel = `${relativePath} (snapshot #${latest.snapshot_id}, ${latest.created_at.slice(0, 19)})`;
-  }
+  // The chosen version, or the latest
+  const id = params.snapshot_id ?? getFileVersions(projectRoot, relativePath, 1)[0]?.snapshot_id;
+  if (id === undefined) return `No snapshots found for "${relativePath}". Only files added to the index have versions.`;
+  const version = getVersion(projectRoot, id);
+  if (!version) return `Error: Snapshot ID ${id} not found.`;
+  if (version.file_path !== relativePath) return `Error: Snapshot #${id} belongs to "${version.file_path}", not "${relativePath}".`;
 
   // Read current file
   if (!existsSync(absolutePath)) {
     return `File "${relativePath}" no longer exists on disk. Use "restore" to recover it from a snapshot.`;
   }
 
-  let currentContent: string;
+  let current: Buffer;
   try {
-    currentContent = readFileSync(absolutePath, 'utf-8');
+    current = readFileSync(absolutePath);
   } catch (err) {
     return `Error reading current file: ${err instanceof Error ? err.message : String(err)}`;
   }
+  if (current.equals(version.bytes)) return `No differences between snapshot and current file "${relativePath}".`;
 
-  // Compute diff
-  const diff = computeDiff(snapshotContent, currentContent);
+  // Shown as UTF-8: two different files in another encoding can look the same here
+  const [before, after] = [version.bytes, current].map((b) => b.toString('utf-8'));
+  const note = version.damaged ? `Snapshot #${id} ${DAMAGED_NOTE}\n\n`
+    : [before, after].some((text) => text.includes('\uFFFD')) ? 'Note: this file is not in UTF-8. Characters shown as \uFFFD are intact in the snapshot and in the file; a difference between two of them does not show.\n\n'
+    : '';
+  const diff = computeDiff(before, after);
+  if (diff.hunks.length === 0) return `${note}The snapshot and the current file "${relativePath}" differ, only by characters that cannot be shown.`;
 
-  if (diff.hunks.length === 0) {
-    return `No differences between snapshot and current file "${relativePath}".`;
-  }
-
-  return formatUnifiedDiff(diff, snapshotLabel, `${relativePath} (current)`);
+  const label = `${relativePath} (snapshot #${id}, ${version.created_at.slice(0, 19)})`;
+  return note + formatUnifiedDiff(diff, label, `${relativePath} (current)`);
 }
 
 // ---------------------------------------------------------------------------
@@ -573,12 +551,15 @@ async function handleRestore(
   const absolutePath = resolve(projectRoot, params.path);
 
   // Get the snapshot to restore
-  const snapshot = getSnapshotContent(projectRoot, params.snapshot_id);
+  const snapshot = getVersion(projectRoot, params.snapshot_id);
   if (!snapshot) {
     return `Error: Snapshot ID ${params.snapshot_id} not found.`;
   }
   if (snapshot.file_path !== relativePath) {
     return `Error: Snapshot #${params.snapshot_id} belongs to "${snapshot.file_path}", not "${relativePath}".`;
+  }
+  if (snapshot.damaged) {
+    return `Error: not restored, nothing was changed. Snapshot #${params.snapshot_id} ${DAMAGED_NOTE}. ${existsSync(absolutePath) ? 'What is left of its text: action="diff".' : 'What is left of its text: action="history", when no other version can be restored.'}`;
   }
 
   if (!confirm(
@@ -594,25 +575,17 @@ async function handleRestore(
   let backupSnapshotCreated: boolean | null = null;
   if (existsSync(absolutePath)) {
     try {
-      const currentContent = readFileSync(absolutePath, 'utf-8');
-      const currentHash = createHash('sha256').update(currentContent).digest('hex');
-      const currentStat = statSync(absolutePath);
-      backupSnapshotCreated = insertSnapshot(
-        projectRoot,
-        relativePath,
-        currentContent,
-        currentHash,
-        currentStat.size,
-      );
+      backupSnapshotCreated = saveVersion(projectRoot, absolutePath, relativePath);
     } catch (err) {
       logger.error(`Failed to create backup snapshot for ${relativePath}:`, err);
       return `Error: not restored. The current "${relativePath}" could not be saved first (${err instanceof Error ? err.message : String(err)}): overwriting it would lose its unsaved changes.`;
     }
   }
 
-  // Write the snapshot content to the file
+  // Its folder may have been deleted with it
   try {
-    writeFileSync(absolutePath, snapshot.content, 'utf-8');
+    mkdirSync(dirname(absolutePath), { recursive: true });
+    writeFileSync(absolutePath, snapshot.bytes);
   } catch (err) {
     return `Error writing file: ${err instanceof Error ? err.message : String(err)}`;
   }

@@ -12,7 +12,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'test-dist'); // beside dist/: the vendored binaries are found relative to it
 await build({
   absWorkingDir: root,
-  entryPoints: { lib: 'test/lib.ts' },
+  entryPoints: { lib: 'test/lib.ts', hook: 'src/background-index.ts' },
   outdir: out,
   bundle: true,
   platform: 'node',

@@ -1,5 +1,5 @@
 import { readFileSync } from 'fs';
-import { extname } from 'path';
+import { basename, extname } from 'path';
 import { EMBED_WINDOW_CHARS, WINDOW_OVERLAP_CHARS, windows } from '../embedding/chunker.js';
 import type { DocCategory } from './store.js';
 
@@ -56,15 +56,8 @@ const CATEGORY_MAP: Record<string, DocCategory> = {
  * Returns null if the extension is unknown.
  */
 export function detectCategory(filePath: string): DocCategory | null {
-  const ext = extname(filePath).toLowerCase();
+  const ext = (extname(filePath) || basename(filePath)).toLowerCase(); // .editorconfig is all name
   return CATEGORY_MAP[ext] ?? null;
-}
-
-/**
- * Check if a file extension is supported for indexing.
- */
-export function isSupportedExtension(filePath: string): boolean {
-  return detectCategory(filePath) !== null;
 }
 
 // ---------------------------------------------------------------------------

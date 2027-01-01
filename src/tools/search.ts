@@ -13,7 +13,8 @@ import { logger } from '../utils/logger.js';
 import { applySessionDensityBoost } from '../search/density-boost.js';
 import { CopyMerger, sessionsOf } from '../search/copies.js';
 import type { SearchResult } from '../transcript/types.js';
-import { docsDbExists, getDocsChunkCount, getSnapshotsForFile } from '../docs/store.js';
+import { docsDbExists, getDocsChunkCount } from '../docs/store.js';
+import { getFileVersions } from '../docs/versions.js';
 import type { DocCategory } from '../docs/store.js';
 import { searchFiles } from '../docs/search.js';
 import type { FileSearchResult } from '../docs/search.js';
@@ -652,7 +653,7 @@ function formatDocResult(
 
   if (result.state === 'deleted') {
     const history = `souvenir_docs action="history" path="${result.file_path}"`;
-    lines.push(getSnapshotsForFile(projectRoot, result.file_path, 1).length > 0
+    lines.push(getFileVersions(projectRoot, result.file_path).some((v) => !v.damaged)
       ? `  Can be restored: ${history} lists its versions`
       : `  No version left to restore; its indexed passages: ${history}`);
   }

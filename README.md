@@ -255,13 +255,32 @@ Manage project file indexing: documentation, code, config.
 
 **File versions: not a backup, not a replacement for git.** The index keeps a text copy of the files it follows, which can help with work that was never committed. Do not rely on it: commit your work, and keep real backups. A version is missing when:
 
-- the file was never added with `action="add"` (nothing is added by default), its extension is not supported, or it is larger than 10 MB;
+- the file was never added with `action="add"` (nothing is added by default), or it is left out of its folder (see below);
 - the embedding server was not answering: no version is taken without it;
 - the file changed again before it was read: versions are taken when background indexing sees a change, which runs while Claude Code works, at most every 30 s. What happens in between, or while Claude Code is closed, is not seen;
-- it was replaced by a newer version more than 3 days of work ago (only days you work in the project with Claude Code count). The last version of each followed file is kept;
+- newer ones pushed it out: each file keeps its 5 latest versions, and up to 5 older ones about an hour apart, so that a burst of changes does not push out the version before it. A deleted file keeps its versions as long as it is in the index;
 - the project's `docs.db` was deleted.
 
-Versions hold text read as UTF-8: do not restore a file saved in another encoding, its accented characters would be damaged.
+A version is an exact copy, whatever the encoding of the file. The exception is a file not in UTF-8 whose version was saved by souvenir 0.7 or older: its original characters are lost, so `restore` refuses it, and an exact version is taken at the next indexing if the file is still there.
+
+**What an added folder covers**: every supported file in it and in its subfolders. New files and new subfolders are indexed by themselves, nothing more to do. These are left out:
+
+| Left out | Which | To index it anyway |
+|----------|-------|--------------------|
+| Folders of dependencies, builds and tools | `node_modules`, `dist`, `build`, `out`, `addons`, `venv`, `.venv`, `__pycache__`, `.git`, `.svn`, `.hg`, `.claude`, `.godot`, `.import` | Add the folder by its own path |
+| Hidden folders | Every other folder starting with a dot, except `.claude-plugin`, `.github`, `.vscode`, `.husky`, `.circleci`, `.devcontainer`, `.docker`, which are read | Add the folder by its own path |
+| Links | Symbolic links and junctions, to files or folders | Add the link by its own path |
+| Lock files | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` | Add the file by its own path |
+| Unsupported types | Everything but the types below | Add the file by its own path, with a `category` |
+| Large files | Over 10 MB | Not possible |
+
+Supported types:
+
+- docs: `.md`, `.txt`, `.rst`, `.adoc`
+- code: `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.go`, `.rs`, `.java`, `.cs`, `.c`, `.cpp`, `.h`, `.hpp`, `.rb`, `.php`, `.swift`, `.kt`, `.lua`, `.sh`, `.bash`, `.ps1`, `.bat`, `.vue`, `.svelte`, `.css`, `.scss`, `.less`, `.html`, `.xml`, `.sql`, `.graphql`, `.gql`, `.gd`, `.gdshader`
+- config: `.json`, `.yaml`, `.yml`, `.toml`, `.ini`, `.editorconfig`
+
+To force a folder, add it by its own path, even when its parent is already added: with `docs` added, `action="add" path="docs/build"` indexes `docs/build` too, and follows it like any other. The list above still applies to the folders inside it (`docs/build/node_modules` stays out). `add` and `status` say how much is left out and why, `list` gives every path.
 
 **Deleted files**: a file deleted from disk stays in the index for 10 days of work in the project, as its passages can be all that is left of it. Searches mark it `[DELETED]`, rank it below files on disk of close relevance, and say whether a version can be restored; without any, `history` gives its indexed passages. A file that comes back is a normal one again. When its drive or its added folder is not available, it is marked `[NOT FOUND]` and kept.
 

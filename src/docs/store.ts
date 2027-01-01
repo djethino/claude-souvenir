@@ -59,23 +59,6 @@ export interface DocIndexStateRow {
   indexed_at: string;
 }
 
-export interface DocSnapshotRow {
-  snapshot_id: number;
-  file_path: string;
-  content: string;
-  content_hash: string;
-  file_size: number;
-  created_at: string;
-}
-
-export interface DocSnapshotMeta {
-  snapshot_id: number;
-  file_path: string;
-  content_hash: string;
-  file_size: number;
-  created_at: string;
-}
-
 // ---------------------------------------------------------------------------
 // DB connection (singleton per project path)
 // ---------------------------------------------------------------------------
@@ -577,123 +560,9 @@ export function getDocsIndexStatus(projectRoot: string): {
 }
 
 
-// ---------------------------------------------------------------------------
-// Snapshots (file versioning)
-// ---------------------------------------------------------------------------
-
-export function insertSnapshot(
-  projectRoot: string,
-  filePath: string,
-  content: string,
-  contentHash: string,
-  fileSize: number,
-): boolean {
-  const db = getDocsDb(projectRoot);
-
-  // Skip if the latest snapshot for this file has the same hash (no change)
-  const latest = db.prepare(
-    'SELECT content_hash FROM doc_snapshots WHERE file_path = ? ORDER BY created_at DESC LIMIT 1',
-  ).get(filePath) as { content_hash: string } | undefined;
-
-  if (latest && latest.content_hash === contentHash) {
-    return false;
-  }
-
-  db.prepare(
-    'INSERT INTO doc_snapshots (file_path, content, content_hash, file_size, created_at) VALUES (?, ?, ?, ?, ?)',
-  ).run(filePath, content, contentHash, fileSize, new Date().toISOString());
-
-  return true;
-}
-
-export function getSnapshotsForFile(
-  projectRoot: string,
-  filePath: string,
-  limit = 50,
-): DocSnapshotMeta[] {
-  const db = getDocsDb(projectRoot);
-  return allRows<DocSnapshotMeta>(
-    db,
-    'SELECT snapshot_id, file_path, content_hash, file_size, created_at FROM doc_snapshots WHERE file_path = ? ORDER BY created_at DESC LIMIT ?',
-    filePath,
-    limit,
-  );
-}
-
-export function getVersionedFiles(
-  projectRoot: string,
-): Array<{ file_path: string; snapshot_count: number; latest: string; oldest: string }> {
-  const db = getDocsDb(projectRoot);
-  return db.prepare(`
-    SELECT file_path, COUNT(*) as snapshot_count,
-           MAX(created_at) as latest, MIN(created_at) as oldest
-    FROM doc_snapshots
-    GROUP BY file_path
-    ORDER BY latest DESC
-  `).all() as Array<{ file_path: string; snapshot_count: number; latest: string; oldest: string }>;
-}
-
-export function getSnapshotContent(
-  projectRoot: string,
-  snapshotId: number,
-): DocSnapshotRow | null {
-  const db = getDocsDb(projectRoot);
-  return getRow<DocSnapshotRow>(db, 'SELECT * FROM doc_snapshots WHERE snapshot_id = ?', snapshotId);
-}
-
-/**
- * Delete the snapshots replaced by a newer one before a time (ISO, UTC): the version a file had for
- * months is kept as long as any other once the file changes. The last snapshot of a file stays as
- * long as the file is in the index; after that, its own date counts. Returns how many went.
- */
-export function deleteSnapshotsReplacedBefore(projectRoot: string, time: string): number {
-  const db = getDocsDb(projectRoot);
-  const result = db.prepare(`
-    DELETE FROM doc_snapshots WHERE snapshot_id IN (
-      SELECT snapshot_id FROM (
-        SELECT snapshot_id, file_path, created_at,
-               LEAD(created_at) OVER (PARTITION BY file_path ORDER BY snapshot_id) AS replaced_at
-        FROM doc_snapshots
-      ) s
-      WHERE replaced_at < :time
-         OR (replaced_at IS NULL AND created_at < :time
-             AND NOT EXISTS (SELECT 1 FROM doc_index_state i WHERE i.file_path = s.file_path)
-             AND NOT EXISTS (SELECT 1 FROM doc_chunks c WHERE c.file_path = s.file_path))
-    )
-  `).run({ time });
-
-  const deleted = Number(result.changes);
-  if (deleted > 0) {
-    docsIncrementalVacuum(projectRoot);
-  }
-
-  return deleted;
-}
-
 /** The indexed passages of a file, in order. */
 export function getFilePassages(projectRoot: string, filePath: string): DocChunkRow[] {
   return allRows<DocChunkRow>(getDocsDb(projectRoot), 'SELECT * FROM doc_chunks WHERE file_path = ? ORDER BY start_line, part', filePath);
-}
-
-export function getSnapshotStats(projectRoot: string): {
-  totalSnapshots: number;
-  totalFiles: number;
-  totalSizeBytes: number;
-} {
-  const db = getDocsDb(projectRoot);
-
-  const total = db.prepare('SELECT COUNT(*) as cnt FROM doc_snapshots')
-    .get() as { cnt: number };
-  const files = db.prepare('SELECT COUNT(DISTINCT file_path) as cnt FROM doc_snapshots')
-    .get() as { cnt: number };
-  const size = db.prepare('SELECT COALESCE(SUM(LENGTH(content)), 0) as total FROM doc_snapshots')
-    .get() as { total: number };
-
-  return {
-    totalSnapshots: total.cnt,
-    totalFiles: files.cnt,
-    totalSizeBytes: size.total,
-  };
 }
 
 // ---------------------------------------------------------------------------

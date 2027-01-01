@@ -14,8 +14,6 @@ import type { DocCategory, DocSourceRow } from './store.js';
 
 /** Full days of work a deleted file stays in the index. */
 export const DELETED_FILE_WORK_DAYS = 10;
-/** Full days of work a snapshot is kept once a newer one replaced it. */
-export const SNAPSHOT_WORK_DAYS = 3;
 
 /**
  * 'unreachable': its drive, or the folder added to the index, is not there (unplugged, not
@@ -116,7 +114,7 @@ export function indexedFilesByState(projectRoot: string): Record<FileState, stri
 /**
  * Note the files that disappeared since the last run, forget those that are back (or whose drive
  * is not there: their delay starts again), and remove from the index those deleted for
- * DELETED_FILE_WORK_DAYS. Their snapshots then go after SNAPSHOT_WORK_DAYS (see store.ts).
+ * DELETED_FILE_WORK_DAYS. Their versions then go too (see versions.ts).
  */
 export function removeLongDeletedFiles(projectRoot: string): { deleted: number; removed: number } {
   const db = getDocsDb(projectRoot);

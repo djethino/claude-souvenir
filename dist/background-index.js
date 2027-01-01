@@ -114,8 +114,8 @@ var PROVIDER_DEFAULTS = {
 var _config = null;
 function resolvePathToProject(path) {
   const projectDir = cwdToProjectDir(path);
-  const projectPath = join2(getProjectsDir(), projectDir);
-  if (existsSync(projectPath)) {
+  const projectPath2 = join2(getProjectsDir(), projectDir);
+  if (existsSync(projectPath2)) {
     return projectDir;
   }
   return null;
@@ -2509,13 +2509,11 @@ async function embedPendingChunks(provider, projectDir, onProgress, signal) {
 }
 
 // src/docs/indexer.ts
-import { statSync as statSync4, readdirSync as readdirSync3, readFileSync as readFileSync4 } from "fs";
-import { join as join5, relative as relative3, resolve as resolve2 } from "path";
-import { createHash as createHash2 } from "crypto";
+import { statSync as statSync5 } from "fs";
 
 // src/docs/chunker.ts
 import { readFileSync as readFileSync3 } from "fs";
-import { extname } from "path";
+import { basename as basename2, extname } from "path";
 var CATEGORY_MAP = {
   // doc
   ".md": "doc",
@@ -2568,11 +2566,8 @@ var CATEGORY_MAP = {
   ".editorconfig": "config"
 };
 function detectCategory(filePath) {
-  const ext = extname(filePath).toLowerCase();
+  const ext = (extname(filePath) || basename2(filePath)).toLowerCase();
   return CATEGORY_MAP[ext] ?? null;
-}
-function isSupportedExtension(filePath) {
-  return detectCategory(filePath) !== null;
 }
 function blockChunks(lines, first, base, location) {
   const last = first + lines.length - 1;
@@ -3023,56 +3018,120 @@ function docsIncrementalVacuum(projectRoot) {
     logger.error("Docs incremental vacuum error:", err);
   }
 }
-function insertSnapshot(projectRoot, filePath, content, contentHash, fileSize) {
-  const db = getDocsDb(projectRoot);
-  const latest = db.prepare(
-    "SELECT content_hash FROM doc_snapshots WHERE file_path = ? ORDER BY created_at DESC LIMIT 1"
-  ).get(filePath);
-  if (latest && latest.content_hash === contentHash) {
-    return false;
+
+// src/docs/files.ts
+import { readdirSync as readdirSync2, statSync as statSync3 } from "fs";
+import { extname as extname2, join as join5, relative as relative3, resolve } from "path";
+var MAX_FILE_SIZE = 10 * 1024 * 1024;
+var SKIP_DIRS = /* @__PURE__ */ new Set([
+  "node_modules",
+  ".git",
+  ".svn",
+  ".hg",
+  "dist",
+  "build",
+  "out",
+  "__pycache__",
+  ".venv",
+  "venv",
+  ".claude",
+  ".godot",
+  ".import",
+  "addons"
+]);
+var VISIBLE_DOT_DIRS = /* @__PURE__ */ new Set([
+  ".claude-plugin",
+  ".github",
+  ".vscode",
+  ".husky",
+  ".circleci",
+  ".devcontainer",
+  ".docker"
+]);
+var SKIP_FILES = /* @__PURE__ */ new Set([
+  "package-lock.json",
+  "yarn.lock",
+  "pnpm-lock.yaml"
+]);
+function resolveSourceFiles(projectRoot) {
+  return [...scanSources(projectRoot, getDocSources(projectRoot)).files.values()];
+}
+function scanSources(projectRoot, sources) {
+  const scan = { files: /* @__PURE__ */ new Map(), leftOut: /* @__PURE__ */ new Map() };
+  for (const source of sources) {
+    const absolutePath = resolve(projectRoot, source.path);
+    if (source.type === "directory") {
+      scanFolder(projectRoot, absolutePath, source, scan);
+      continue;
+    }
+    const category = source.category ?? detectCategory(absolutePath);
+    const relativePath = projectPath(projectRoot, absolutePath);
+    if (category) scan.files.set(relativePath, { absolutePath, relativePath, category });
   }
-  db.prepare(
-    "INSERT INTO doc_snapshots (file_path, content, content_hash, file_size, created_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(filePath, content, contentHash, fileSize, (/* @__PURE__ */ new Date()).toISOString());
-  return true;
+  return scan;
 }
-function getVersionedFiles(projectRoot) {
-  const db = getDocsDb(projectRoot);
-  return db.prepare(`
-    SELECT file_path, COUNT(*) as snapshot_count,
-           MAX(created_at) as latest, MIN(created_at) as oldest
-    FROM doc_snapshots
-    GROUP BY file_path
-    ORDER BY latest DESC
-  `).all();
+function projectPath(projectRoot, absolutePath) {
+  return relative3(projectRoot, absolutePath).replace(/\\/g, "/");
 }
-function deleteSnapshotsReplacedBefore(projectRoot, time) {
-  const db = getDocsDb(projectRoot);
-  const result = db.prepare(`
-    DELETE FROM doc_snapshots WHERE snapshot_id IN (
-      SELECT snapshot_id FROM (
-        SELECT snapshot_id, file_path, created_at,
-               LEAD(created_at) OVER (PARTITION BY file_path ORDER BY snapshot_id) AS replaced_at
-        FROM doc_snapshots
-      ) s
-      WHERE replaced_at < :time
-         OR (replaced_at IS NULL AND created_at < :time
-             AND NOT EXISTS (SELECT 1 FROM doc_index_state i WHERE i.file_path = s.file_path)
-             AND NOT EXISTS (SELECT 1 FROM doc_chunks c WHERE c.file_path = s.file_path))
-    )
-  `).run({ time });
-  const deleted = Number(result.changes);
-  if (deleted > 0) {
-    docsIncrementalVacuum(projectRoot);
+function scanFolder(projectRoot, folder, source, scan) {
+  const leaveOut = (absolutePath, reason) => {
+    const path = projectPath(projectRoot, absolutePath);
+    scan.leftOut.set(path, { path, reason });
+  };
+  let entries;
+  try {
+    entries = readdirSync2(folder, { withFileTypes: true });
+  } catch {
+    leaveOut(folder, "unreadable");
+    return;
   }
-  return deleted;
+  for (const entry of entries) {
+    const absolutePath = join5(folder, entry.name);
+    if (entry.isDirectory()) {
+      if (source.recursive === 0) continue;
+      if (SKIP_DIRS.has(entry.name)) leaveOut(absolutePath, "folder");
+      else if (entry.name.startsWith(".") && !VISIBLE_DOT_DIRS.has(entry.name)) leaveOut(absolutePath, "hidden folder");
+      else scanFolder(projectRoot, absolutePath, source, scan);
+      continue;
+    }
+    if (source.pattern && !matchSimplePattern(entry.name, source.pattern)) continue;
+    if (!entry.isFile()) {
+      if (entry.isSymbolicLink()) leaveOut(absolutePath, "link");
+      continue;
+    }
+    const detected = detectCategory(entry.name);
+    if (SKIP_FILES.has(entry.name)) leaveOut(absolutePath, "lock file");
+    else if (!detected) leaveOut(absolutePath, "type");
+    else {
+      const relativePath = projectPath(projectRoot, absolutePath);
+      if (!scan.files.has(relativePath)) scan.files.set(relativePath, { absolutePath, relativePath, category: source.category ?? detected });
+    }
+  }
 }
+function matchSimplePattern(filename, pattern) {
+  const braceMatch = pattern.match(/^\*\.\{(.+)\}$/);
+  if (braceMatch) {
+    const extensions = braceMatch[1].split(",").map((e) => `.${e.trim()}`);
+    return extensions.some((ext) => filename.endsWith(ext));
+  }
+  const starMatch = pattern.match(/^\*(\..+)$/);
+  if (starMatch) return filename.endsWith(starMatch[1]);
+  return filename === pattern;
+}
+var REASONS = {
+  folder: "folders of dependencies, builds or tools",
+  "hidden folder": "hidden folders",
+  link: "links, not followed",
+  unreadable: "folders that cannot be read",
+  "lock file": "lock files",
+  type: "file types not supported",
+  "too large": `files over ${MAX_FILE_SIZE / 1024 / 1024} MB`
+};
 
 // src/docs/missing.ts
-import { lstatSync, readdirSync as readdirSync2, statSync as statSync3 } from "fs";
-import { dirname as dirname2, resolve } from "path";
+import { lstatSync, readdirSync as readdirSync3, statSync as statSync4 } from "fs";
+import { dirname as dirname2, resolve as resolve2 } from "path";
 var DELETED_FILE_WORK_DAYS = 10;
-var SNAPSHOT_WORK_DAYS = 3;
 function recordWorkDay(projectRoot, now = /* @__PURE__ */ new Date()) {
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
   const db = getDocsDb(projectRoot);
@@ -3084,15 +3143,15 @@ function workDaysAgo(projectRoot, days) {
   return row?.started_at ?? null;
 }
 function fileStateLookup(projectRoot, sources = getDocSources(projectRoot)) {
-  const goneFolders = sources.filter((s) => s.type === "directory" && s.path !== "" && !hasContent(resolve(projectRoot, s.path))).map((s) => `${s.path}/`);
+  const goneFolders = sources.filter((s) => s.type === "directory" && s.path !== "" && !hasContent(resolve2(projectRoot, s.path))).map((s) => `${s.path}/`);
   return (path) => {
-    const state = stateOnDisk(resolve(projectRoot, path));
+    const state = stateOnDisk(resolve2(projectRoot, path));
     return state === "deleted" && goneFolders.some((folder) => path.startsWith(folder)) ? "unreachable" : state;
   };
 }
 function hasContent(folder) {
   try {
-    return readdirSync2(folder).length > 0;
+    return readdirSync3(folder).length > 0;
   } catch {
     return false;
   }
@@ -3112,7 +3171,7 @@ function stateOnDisk(path) {
 }
 function exists(path) {
   try {
-    statSync3(path);
+    statSync4(path);
     return true;
   } catch {
     return false;
@@ -3153,111 +3212,78 @@ function removeLongDeletedFiles(projectRoot) {
   return { deleted: deleted.size - expired.length, removed: expired.length };
 }
 
+// src/docs/versions.ts
+import { readFileSync as readFileSync4 } from "fs";
+import { createHash as createHash2 } from "crypto";
+var LATEST_VERSIONS = 5;
+var OLDER_VERSIONS = 5;
+var OLDER_VERSIONS_GAP_MS = 60 * 60 * 1e3;
+var MAX_VERSIONS = LATEST_VERSIONS + OLDER_VERSIONS;
+var DAMAGED = "(typeof(content) = 'text' AND instr(content, char(65533)) > 0)";
+var META = `snapshot_id, file_path, content_hash, file_size, created_at, ${DAMAGED} AS damaged`;
+function saveVersion(projectRoot, absolutePath, filePath) {
+  const bytes = readFileSync4(absolutePath);
+  const hash = createHash2("sha256").update(bytes).digest("hex");
+  const last = getFileVersions(projectRoot, filePath, 1)[0];
+  if (last && last.content_hash === hash && !last.damaged) return false;
+  getDocsDb(projectRoot).prepare("INSERT INTO doc_snapshots (file_path, content, content_hash, file_size, created_at) VALUES (?, ?, ?, ?, ?)").run(filePath, exactText(bytes) ?? bytes, hash, bytes.length, (/* @__PURE__ */ new Date()).toISOString());
+  return true;
+}
+function exactText(bytes) {
+  const text = bytes.toString("utf-8");
+  return !/[\0\uFFFD]/.test(text) && Buffer.from(text, "utf-8").equals(bytes) ? text : null;
+}
+function getFileVersions(projectRoot, filePath, limit = -1) {
+  return allRows(getDocsDb(projectRoot), `SELECT ${META} FROM doc_snapshots WHERE file_path = ? ORDER BY snapshot_id DESC LIMIT ?`, filePath, limit);
+}
+function getVersionedFiles(projectRoot) {
+  return allRows(getDocsDb(projectRoot), "SELECT file_path, COUNT(*) AS versions, MAX(created_at) AS latest FROM doc_snapshots GROUP BY file_path ORDER BY latest DESC");
+}
+function filesWithUsableVersion(projectRoot) {
+  const rows = allRows(
+    getDocsDb(projectRoot),
+    `SELECT file_path FROM doc_snapshots WHERE snapshot_id IN (SELECT MAX(snapshot_id) FROM doc_snapshots GROUP BY file_path) AND NOT ${DAMAGED}`
+  );
+  return new Set(rows.map((r) => r.file_path));
+}
+function dropOldVersions(projectRoot, isFollowed) {
+  const db = getDocsDb(projectRoot);
+  const indexed = new Set(allRows(db, "SELECT file_path FROM doc_index_state UNION SELECT file_path FROM doc_chunks").map((r) => r.file_path));
+  const drop = [];
+  for (const { file_path, versions } of getVersionedFiles(projectRoot)) {
+    const gone = !indexed.has(file_path) && !isFollowed(file_path);
+    if (!gone && versions <= LATEST_VERSIONS) continue;
+    const all = getFileVersions(projectRoot, file_path);
+    drop.push(...gone ? all.map((v) => v.snapshot_id) : versionsToDrop(all));
+  }
+  if (drop.length === 0) return 0;
+  inTransaction(db, () => {
+    const remove = db.prepare("DELETE FROM doc_snapshots WHERE snapshot_id = ?");
+    for (const id of drop) remove.run(id);
+  });
+  docsIncrementalVacuum(projectRoot);
+  return drop.length;
+}
+function versionsToDrop(versions) {
+  const time = (v) => Date.parse(v.created_at);
+  const kept = [];
+  const drop = [];
+  for (let i = versions.length - 1; i >= LATEST_VERSIONS; i--) {
+    const previous = kept[kept.length - 1];
+    if (!previous || time(versions[i - 1]) - time(previous) >= OLDER_VERSIONS_GAP_MS) kept.push(versions[i]);
+    else drop.push(versions[i].snapshot_id);
+  }
+  return [...drop, ...kept.slice(0, Math.max(0, kept.length - OLDER_VERSIONS)).map((v) => v.snapshot_id)];
+}
+
 // src/docs/indexer.ts
 var EMBED_BATCH_SIZE2 = 32;
-var MAX_FILE_SIZE = 10 * 1024 * 1024;
-var SKIP_DIRS = /* @__PURE__ */ new Set([
-  "node_modules",
-  ".git",
-  ".svn",
-  ".hg",
-  "dist",
-  "build",
-  "out",
-  "__pycache__",
-  ".venv",
-  "venv",
-  ".claude",
-  ".godot",
-  ".import",
-  "addons"
-]);
-var VISIBLE_DOT_DIRS = /* @__PURE__ */ new Set([
-  ".claude-plugin",
-  ".github",
-  ".vscode",
-  ".husky",
-  ".circleci",
-  ".devcontainer",
-  ".docker"
-]);
-var SKIP_FILES = /* @__PURE__ */ new Set([
-  "package-lock.json",
-  "yarn.lock",
-  "pnpm-lock.yaml"
-]);
-function listFilesRecursive(dirPath, pattern, recursive) {
-  const results = [];
-  let entries;
-  try {
-    entries = readdirSync3(dirPath, { withFileTypes: true });
-  } catch {
-    return results;
-  }
-  for (const entry of entries) {
-    const fullPath = join5(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      if (!recursive) continue;
-      if (SKIP_DIRS.has(entry.name)) continue;
-      if (entry.name.startsWith(".") && !VISIBLE_DOT_DIRS.has(entry.name)) continue;
-      results.push(...listFilesRecursive(fullPath, pattern, recursive));
-    } else if (entry.isFile()) {
-      if (SKIP_FILES.has(entry.name)) continue;
-      if (pattern) {
-        if (!matchSimplePattern(entry.name, pattern)) continue;
-      }
-      if (isSupportedExtension(entry.name)) {
-        results.push(fullPath);
-      }
-    }
-  }
-  return results;
-}
-function matchSimplePattern(filename, pattern) {
-  const braceMatch = pattern.match(/^\*\.\{(.+)\}$/);
-  if (braceMatch) {
-    const extensions = braceMatch[1].split(",").map((e) => `.${e.trim()}`);
-    return extensions.some((ext) => filename.endsWith(ext));
-  }
-  const starMatch = pattern.match(/^\*(\..+)$/);
-  if (starMatch) {
-    return filename.endsWith(starMatch[1]);
-  }
-  return filename === pattern;
-}
-function resolveSourceFiles(projectRoot) {
-  const sources = getDocSources(projectRoot);
-  const fileSet = /* @__PURE__ */ new Map();
-  for (const source of sources) {
-    const absoluteSource = resolve2(projectRoot, source.path);
-    if (source.type === "file") {
-      if (!isSupportedExtension(absoluteSource)) continue;
-      const cat = source.category || detectCategory(absoluteSource);
-      if (!cat) continue;
-      const rel = relative3(projectRoot, absoluteSource).replace(/\\/g, "/");
-      fileSet.set(rel, { absolutePath: absoluteSource, relativePath: rel, category: cat });
-    } else {
-      const files = listFilesRecursive(absoluteSource, source.pattern, source.recursive !== 0);
-      for (const filePath of files) {
-        const cat = source.category || detectCategory(filePath);
-        if (!cat) continue;
-        const rel = relative3(projectRoot, filePath).replace(/\\/g, "/");
-        if (!fileSet.has(rel)) {
-          fileSet.set(rel, { absolutePath: filePath, relativePath: rel, category: cat });
-        }
-      }
-    }
-  }
-  return [...fileSet.values()];
-}
 var buildDocsIndex = serialized(runBuildDocsIndex);
-function saveSnapshot(projectRoot, absolutePath, relativePath, size) {
+function keepVersion(projectRoot, absolutePath, relativePath) {
   try {
-    const content = readFileSync4(absolutePath, "utf-8");
-    const contentHash = createHash2("sha256").update(content).digest("hex");
-    insertSnapshot(projectRoot, relativePath, content, contentHash, size);
+    saveVersion(projectRoot, absolutePath, relativePath);
   } catch (err) {
-    logger.error(`Snapshot error for ${relativePath}:`, err);
+    logger.error(`Version of ${relativePath} not saved:`, err);
   }
 }
 async function runBuildDocsIndex(projectRoot, provider, options = {}) {
@@ -3273,7 +3299,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
   const files = resolveSourceFiles(projectRoot);
   const totalFiles = files.length;
   onProgress?.({ phase: "Scanning sources", current: 0, total: totalFiles });
-  const versioned = new Set(getVersionedFiles(projectRoot).map((f) => f.file_path));
+  const versioned = filesWithUsableVersion(projectRoot);
   let totalChunks = 0;
   let totalEmbedded = 0;
   let filesProcessed = 0;
@@ -3289,7 +3315,7 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       detail: relativePath
     });
     try {
-      const stat = statSync4(absolutePath);
+      const stat = statSync5(absolutePath);
       if (stat.size > MAX_FILE_SIZE) {
         skipped++;
         continue;
@@ -3298,12 +3324,12 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
       if (!rebuild) {
         const indexState = getDocIndexState(projectRoot, relativePath);
         if (indexState && indexState.file_size === stat.size && indexState.file_mtime === fileMtime) {
-          if (!versioned.has(relativePath)) saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
+          if (!versioned.has(relativePath)) keepVersion(projectRoot, absolutePath, relativePath);
           skipped++;
           continue;
         }
       }
-      saveSnapshot(projectRoot, absolutePath, relativePath, stat.size);
+      keepVersion(projectRoot, absolutePath, relativePath);
       clearDocFile(projectRoot, relativePath);
       const { chunks, sections } = chunkFile(absolutePath, relativePath, category);
       if (chunks.length === 0) {
@@ -3343,13 +3369,12 @@ async function runBuildDocsIndex(projectRoot, provider, options = {}) {
     if (removedFiles > 0) logger.info(`Removed ${removedFiles} long deleted file(s) from the index`);
   }
   try {
-    const limit = workDaysAgo(projectRoot, SNAPSHOT_WORK_DAYS);
-    const cleaned = limit === null ? 0 : deleteSnapshotsReplacedBefore(projectRoot, limit);
-    if (cleaned > 0) {
-      logger.info(`Cleaned up ${cleaned} old snapshot(s)`);
-    }
-  } catch (cleanErr) {
-    logger.error("Snapshot cleanup error:", cleanErr);
+    const followed = new Set(files.map((f) => f.relativePath));
+    const stateOf = fileStateLookup(projectRoot);
+    const dropped = dropOldVersions(projectRoot, (path) => followed.has(path) || stateOf(path) === "unreachable");
+    if (dropped > 0) logger.info(`Dropped ${dropped} old version(s)`);
+  } catch (err) {
+    logger.error("Old versions not dropped:", err);
   }
   logger.info(
     `Docs indexing complete: ${totalChunks} chunks, ${totalEmbedded} embedded, ${filesProcessed} files, ${skipped} skipped`
