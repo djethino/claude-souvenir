@@ -34,7 +34,7 @@ After context compaction, it gets worse: the summary captures *what* was done bu
 3. A background hook then splits what is new into chunks (what the user wrote with the whole reply that follows; a long exchange in several overlapping parts, never cut) and turns each chunk into a vector with an **embedding model**. Vectors are stored in the same SQLite database with [sqlite-vec](https://github.com/asg017/sqlite-vec).
 4. When Claude searches, the query is turned into a vector too, and the closest chunks are returned. The default **hybrid** mode combines this meaning-based search with exact text matching over the whole archive.
 
-**Updating.** After `/plugin update`, start a new Claude Code session (a session already open keeps the version it started with). Your index is kept, and improved in the background as you work: `souvenir_index status` shows the progress.
+**Updating.** [Update the plugin](#update), then open your Claude Code sessions again (a session already open keeps the version it started with). Your index is kept, and improved in the background as you work: `souvenir_index status` shows the progress.
 
 **Partial sessions.** A session whose transcript Claude Code deleted before souvenir could keep it whole is listed as **partial**: its search excerpts are kept, shown and searchable, and never deleted. A session known only from Claude Code's old session index, with nothing kept, is listed as **lost**.
 
@@ -53,12 +53,27 @@ Text search (`mode="text"`) and the archive never need the embedding server.
 
 ## Installation
 
+In a terminal (not inside Claude Code):
+
 ```
-/plugin marketplace add djethino/asymptomatik-claude-plugins
-/plugin install asymptomatik-souvenir@asymptomatik
+claude plugin marketplace add djethino/asymptomatik-claude-plugins
+claude plugin install asymptomatik-souvenir@asymptomatik
 ```
 
-Then run **`/asymptomatik-souvenir:souvenir-init`**: it checks the setup, helps fix or change it, and builds the first index.
+Or inside Claude Code, with the `/plugin` menu: add the marketplace `djethino/asymptomatik-claude-plugins` in **Marketplaces**, then pick the plugin in **Discover**.
+
+Then open a new Claude Code session and run **`/asymptomatik-souvenir:souvenir-init`**: it checks the setup, helps fix or change it, and builds the first index.
+
+### Update
+
+In a terminal:
+
+```
+claude plugin marketplace update asymptomatik
+claude plugin update asymptomatik-souvenir@asymptomatik
+```
+
+Or in the `/plugin` menu: **Installed**, then the plugin, then **Update now**. Then open your Claude Code sessions again.
 
 > Upgrading from `claude-souvenir` (≤ 0.3): the plugin was renamed (Claude Code reserves the `claude-` prefix). Uninstall `claude-souvenir`, install `asymptomatik-souvenir`. Your index is kept and migrated automatically on first start (about a minute for a large history).
 
@@ -402,7 +417,7 @@ npm test
 npm run build
 ```
 
-Add the clone as a local marketplace (`/plugin marketplace add <path>`), install the plugin from it, and run `/reload-plugins` after each build.
+Add the clone as a local marketplace (`claude plugin marketplace add <path>`), install the plugin from it, and run `/reload-plugins` after each build.
 
 `dist/` (bundled with esbuild, every npm dependency included) and `vendor/sqlite-vec/bin/` are **committed**: Claude Code installs plugins from git and never runs a build or install script. Run `npm run build` before every commit that touches `src/`; CI fails if `dist/` or the vendored binaries are out of date. The package version is the single source of truth: the build fails if `.claude-plugin/plugin.json` differs.
 
