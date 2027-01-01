@@ -2,6 +2,8 @@
 
 Claude Code plugin (`asymptomatik-souvenir`) that gives Claude a memory across sessions: search past conversations by meaning or by exact text, and search your project's documentation and code by meaning.
 
+[Presentation](https://asymptomatik.com/souvenir) · [Documentation](https://asymptomatik.com/docs/souvenir)
+
 ## Why
 
 Claude Code has no memory between sessions. Every conversation starts from zero — previous decisions, discussions, and context are gone. The user ends up re-explaining the same things, and Claude ends up re-discovering what was already established.
@@ -430,6 +432,8 @@ Technical details:
 ## Ecosystem
 
 Souvenir is published in the [asymptomatik](https://github.com/djethino/asymptomatik-claude-plugins) marketplace, with [asymptomatik-cheatengine](https://github.com/djethino/claude-cheatengine).
+
+It is one of ASymptOmatik's [open-source tools](https://asymptomatik.com/open-source); our applications are on [asymptomatik.com](https://asymptomatik.com).
 
 The *when to search* used to come from a separate plugin, [asymptomatik-metacognition](https://github.com/djethino/claude-metacognition), now archived: Claude Code's larger context, better compaction and memory made it unnecessary. Its hints about souvenir moved into souvenir itself, as the instructions its MCP server gives Claude at the start of every session (see *What it does*).
 
